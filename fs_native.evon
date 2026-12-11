@@ -1,0 +1,24 @@
+module fs_native
+
+extern func fopen(path: String, mode: String) -> Ptr
+extern func fclose(file: Ptr) -> I32
+extern func fread(buf: String, size: I64, count: I64, file: Ptr) -> I64
+extern func fwrite(buf: String, size: I64, count: I64, file: Ptr) -> I64
+extern func strlen(text: String) -> I64
+extern func calloc(count: I64, size: I64) -> String
+
+pub func write_file(path: String, content: String) -> I64 {
+    let f: Ptr = fopen(path, "w")
+    let n: I64 = strlen(content)
+    let written: I64 = fwrite(content, 1, n, f)
+    fclose(f)
+    return written
+}
+
+pub func read_file(path: String, max_bytes: I64) -> String {
+    let f: Ptr = fopen(path, "r")
+    let buf: String = calloc(1, max_bytes + 1)
+    fread(buf, 1, max_bytes, f)
+    fclose(f)
+    return buf
+}

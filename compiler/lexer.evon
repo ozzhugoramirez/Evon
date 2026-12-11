@@ -1,0 +1,203 @@
+module lexer
+
+
+use compiler.token
+
+pub func lex_is_space(ch: String) -> Bool {
+    when ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+        true -> { return true }
+    }
+    return false
+}
+
+pub func lex_is_symbol(ch: String) -> Bool {
+    when ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "[" || ch == "]" {
+        true -> { return true }
+    }
+    when ch == ":" || ch == "," || ch == "." || ch == "=" || ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "<" || ch == ">" || ch == "!" || ch == "&" || ch == "|" {
+        true -> { return true }
+    }
+    return false
+}
+
+pub func lex_is_two_char_op(a: String, b: String) -> Bool {
+    let pair: String = a + b
+    when pair == "=>" || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == ".." || pair == "&&" || pair == "||" {
+        true -> { return true }
+    }
+    return false
+}
+
+pub func lex_tokenize(src: String) -> List {
+    mut tokens: List = []
+    mut buf: String = ""
+    mut in_string: Bool = false
+    mut in_comment: Bool = false
+    mut i: I64 = 0
+    let n: I64 = src.len()
+
+    for step in 0..n {
+        when i >= n {
+            true -> { break }
+        }
+        let ch: String = src[i]
+
+        when in_comment {
+            true -> {
+                when ch == "\n" {
+                    true -> { in_comment = false }
+                }
+                i = i + 1
+                continue
+            }
+        }
+
+        when in_string {
+            true -> {
+                when ch == "\\" && i + 1 < n {
+                    true -> {
+                        let esc: String = src[i + 1]
+                        when esc == "n" {
+                            true -> { buf = buf + "\n" }
+                            _ -> {
+                                when esc == "r" {
+                                    true -> { buf = buf + "\r" }
+                                    _ -> {
+                                        when esc == "t" {
+                                            true -> { buf = buf + "\t" }
+                                            _ -> {
+                                                when esc == "\"" {
+                                                    true -> { buf = buf + "\"" }
+                                                    _ -> {
+                                                        when esc == "\\" {
+                                                            true -> { buf = buf + "\\" }
+                                                            _ -> { buf = buf + esc }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        i = i + 2
+                        continue
+                    }
+                }
+                when ch == "\"" {
+                    true -> {
+                        tokens.push(token.tok_pack(43, buf))
+                        buf = ""
+                        in_string = false
+                    }
+                    _ -> {
+                        buf = buf + ch
+                    }
+                }
+                i = i + 1
+                continue
+            }
+        }
+
+        when ch == "\"" {
+            true -> {
+                when buf != "" {
+                    true -> {
+                        let id: I64 = token.tok_id_from_word(buf)
+                        when token.tok_is_legacy_alias(buf) {
+                            true -> {
+                                print("[DEPRECATED] '" + buf + "' -> usa '" + token.tok_canonical_name(id) + "' (ID " + id + ")")
+                            }
+                        }
+                        tokens.push(token.tok_pack(id, buf))
+                        buf = ""
+                    }
+                }
+                in_string = true
+                i = i + 1
+                continue
+            }
+        }
+
+        when lex_is_space(ch) {
+            true -> {
+                when buf != "" {
+                    true -> {
+                        let id: I64 = token.tok_id_from_word(buf)
+                        when token.tok_is_legacy_alias(buf) {
+                            true -> {
+                                print("[DEPRECATED] '" + buf + "' -> usa '" + token.tok_canonical_name(id) + "' (ID " + id + ")")
+                            }
+                        }
+                        tokens.push(token.tok_pack(id, buf))
+                        buf = ""
+                    }
+                }
+                i = i + 1
+                continue
+            }
+        }
+
+        when lex_is_symbol(ch) {
+            true -> {
+                when buf != "" {
+                    true -> {
+                        let id: I64 = token.tok_id_from_word(buf)
+                        when token.tok_is_legacy_alias(buf) {
+                            true -> {
+                                print("[DEPRECATED] '" + buf + "' -> usa '" + token.tok_canonical_name(id) + "' (ID " + id + ")")
+                            }
+                        }
+                        tokens.push(token.tok_pack(id, buf))
+                        buf = ""
+                    }
+                }
+
+                when i + 1 < n {
+                    true -> {
+                        let next_ch: String = src[i + 1]
+                        when ch == "/" && next_ch == "/" {
+                            true -> {
+                                in_comment = true
+                                i = i + 2
+                                continue
+                            }
+                        }
+                        when lex_is_two_char_op(ch, next_ch) {
+                            true -> {
+                                let pair: String = ch + next_ch
+                                when pair == ".." && i + 2 < n && src[i + 2] == "=" {
+                                    true -> {
+                                        tokens.push(token.tok_pack(50, "..="))
+                                        i = i + 3
+                                        continue
+                                    }
+                                }
+                                tokens.push(token.tok_pack(50, pair))
+                                i = i + 2
+                                continue
+                            }
+                        }
+                    }
+                }
+
+                tokens.push(token.tok_pack(50, ch))
+                i = i + 1
+                continue
+            }
+        }
+
+        buf = buf + ch
+        i = i + 1
+    }
+
+    when buf != "" {
+        true -> {
+            let id: I64 = token.tok_id_from_word(buf)
+            tokens.push(token.tok_pack(id, buf))
+        }
+    }
+
+    return tokens
+}

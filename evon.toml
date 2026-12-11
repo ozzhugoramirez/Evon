@@ -1,0 +1,9 @@
+# Manifiesto de proyecto Evon
+[package]
+name = "evon_self"
+version = "0.1.0"
+kind = "app"
+entry = "main.evon"
+
+[dependencies]
+# Ejemplo: math = "std"

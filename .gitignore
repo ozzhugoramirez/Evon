@@ -1,0 +1,16 @@
+#
+.evon/state.axm
+.evon/ledger.wal
+# Binarios y salidas generadas
+evon
+*.ll
+programa_prueba
+.evon_run_bin
+.evon/build/
+.evon/nodes.lock
+
+# macOS y editores
+.DS_Store
+*.swp
+*.swo
+*~

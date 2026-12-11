@@ -1,0 +1,81 @@
+use Studio
+use fs_native
+use cli.build
+
+extern func system(cmd: String) -> I32
+extern func evon_argc() -> I64
+extern func evon_argv(idx: I64) -> String
+
+main => Runtime(mode: "dev", trace_wal: false, sandbox: true) {
+    let argc: I64 = evon_argc()
+    let cmd: String = evon_argv(1)
+
+    when argc < 2 {
+        true -> {
+            print("=== EVON SELF-HOSTING COMPILER (evon_self) ===")
+            print("Uso:")
+            print("  evon_self build <archivo.evon> [-o <binario>]")
+            print("  evon_self run <archivo.evon>")
+            print("  evon_self --version")
+        }
+        _ -> {
+            when cmd == "--version" || cmd == "-v" {
+                true -> {
+                    print("evon_self 0.5.0 (Self-Hosted LLVM Native Compiler)")
+                }
+                _ -> {
+                    when cmd == "build" {
+                        true -> {
+                            let input_file: String = evon_argv(2)
+                            when input_file == "" {
+                                true -> {
+                                    print("[ERROR] Falta el archivo de entrada. Ej: evon_self build main.evon -o app")
+                                }
+                                _ -> {
+                                    mut out_bin: String = "./app_evon"
+                                    let flag: String = evon_argv(3)
+                                    let custom_out: String = evon_argv(4)
+                                    when flag == "-o" && custom_out != "" {
+                                        true -> { out_bin = custom_out }
+                                    }
+                                    let ir_file: String = out_bin + ".ll"
+                                    print("=== EVON SELF-HOSTING COMPILER ===")
+                                    let rc: I32 = build.build_file(input_file, ir_file, out_bin)
+                                    when rc == 0 {
+                                        true -> {
+                                            print("[OK] Compilacion exitosa: " + out_bin)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ -> {
+                            when cmd == "run" {
+                                true -> {
+                                    let input_file: String = evon_argv(2)
+                                    when input_file == "" {
+                                        true -> {
+                                            print("[ERROR] Falta el archivo de entrada. Ej: evon_self run programa.evon")
+                                        }
+                                        _ -> {
+                                            let rc: I32 = build.build_file(input_file, ".evon_run.ll", "./.evon_run_bin")
+                                            when rc == 0 {
+                                                true -> {
+                                                    system("./.evon_run_bin")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                _ -> {
+                                    print("[ERROR] Comando desconocido: " + cmd)
+                                    print("Usa: evon_self build <archivo.evon> [-o <binario>] | evon_self run <archivo.evon>")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

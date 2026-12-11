@@ -1,0 +1,114 @@
+module token
+
+// =========================================================
+// TABLA DE IDs NUMERICOS FIJOS (OPCODES DEL LENGUAJE)
+// =========================================================
+//   10 = let       11 = mut       12 = func      13 = extern
+//   14 = pub       15 = return    16 = use       17 = module
+//   20 = state     21 = struct    22 = rule      23 = action
+//   24 = deny      25 = ensure    26 = main      27 = Runtime
+//   30 = when      31 = match     32 = for       33 = in
+//   34 = break     35 = continue
+//   40 = TYPE      41 = BOOL      42 = NUMBER    43 = STRING
+//   44 = IDENT     50 = SYMBOL
+// =========================================================
+
+pub func tok_is_digit(ch: String) -> Bool {
+    when ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" {
+        true -> { return true }
+    }
+    when ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9" {
+        true -> { return true }
+    }
+    return false
+}
+
+pub func tok_id_from_word(word: String) -> I64 {
+    // Declaraciones y modulos
+    when word == "let" { true -> { return 10 } }
+    when word == "mut" { true -> { return 11 } }
+    when word == "func" { true -> { return 12 } }
+    when word == "extern" { true -> { return 13 } }
+    when word == "pub" { true -> { return 14 } }
+    when word == "return" { true -> { return 15 } }
+    when word == "use" { true -> { return 16 } }
+    when word == "module" { true -> { return 17 } }
+
+    // Pilares estructurales (incluye alias historicos: entity->state, law->rule, flow->action)
+    when word == "state" || word == "entity" { true -> { return 20 } }
+    when word == "struct" { true -> { return 21 } }
+    when word == "rule" || word == "law" { true -> { return 22 } }
+    when word == "action" || word == "flow" { true -> { return 23 } }
+    when word == "deny" { true -> { return 24 } }
+    when word == "ensure" { true -> { return 25 } }
+    when word == "main" { true -> { return 26 } }
+    when word == "Runtime" { true -> { return 27 } }
+
+    // Control de flujo
+    when word == "when" { true -> { return 30 } }
+    when word == "match" { true -> { return 31 } }
+    when word == "for" { true -> { return 32 } }
+    when word == "in" { true -> { return 33 } }
+    when word == "break" { true -> { return 34 } }
+    when word == "continue" { true -> { return 35 } }
+
+    // Tipos y literales
+    when word == "I64" || word == "I32" || word == "F64" || word == "String" || word == "Bool" || word == "List" || word == "Ptr" {
+        true -> { return 40 }
+    }
+    when word == "true" || word == "false" {
+        true -> { return 41 }
+    }
+    when tok_is_digit(word[0]) {
+        true -> { return 42 }
+    }
+
+    return 44
+}
+
+pub func tok_is_legacy_alias(word: String) -> Bool {
+    when word == "entity" || word == "law" || word == "flow" {
+        true -> { return true }
+    }
+    return false
+}
+
+pub func tok_canonical_name(id: I64) -> String {
+    when id == 20 { true -> { return "state" } }
+    when id == 22 { true -> { return "rule" } }
+    when id == 23 { true -> { return "action" } }
+    return ""
+}
+
+pub func tok_pack(id: I64, literal: String) -> String {
+    return "" + id + ":" + literal
+}
+
+pub func tok_id_str(tok: String) -> String {
+    mut res: String = ""
+    for i in 0..tok.len() {
+        let ch: String = tok[i]
+        when ch == ":" {
+            true -> { return res }
+        }
+        res = res + ch
+    }
+    return res
+}
+
+pub func tok_val(tok: String) -> String {
+    mut res: String = ""
+    mut after_colon: Bool = false
+    for i in 0..tok.len() {
+        let ch: String = tok[i]
+        when after_colon {
+            true -> { res = res + ch }
+            _ -> {
+                when ch == ":" {
+                    true -> { after_colon = true }
+                }
+            }
+        }
+    }
+    return res
+}

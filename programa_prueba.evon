@@ -1,0 +1,19 @@
+use Studio
+
+struct Producto {
+    nombre: String
+    precio: I64
+    mut stock: I64
+}
+
+start {
+    let p1 = Producto("Termo", 15000, 10)
+    mut p2 = Producto(nombre: "Mate", precio: 8500, stock: 4)
+
+    print(p1.nombre)
+    print(p1.precio)
+
+    p2.stock = p2.stock - 1
+    print(p2.nombre)
+    print(p2.stock)
+}

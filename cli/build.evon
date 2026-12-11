@@ -1,0 +1,134 @@
+module build
+
+use fs_native
+use memory.lock
+use compiler.token
+use compiler.lexer
+use compiler.parser
+
+extern func system(cmd: String) -> I32
+
+state BuildGraph {
+    mut visited: String = ""
+}
+
+func str_contains(haystack: String, needle: String) -> Bool {
+    let n: I64 = haystack.len()
+    let m: I64 = needle.len()
+    when m == 0 || m > n {
+        true -> { return false }
+    }
+    let limit: I64 = n - m + 1
+    for i in 0..limit {
+        mut ok: Bool = true
+        for j in 0..m {
+            let idx: I64 = i + j
+            when haystack[idx] != needle[j] {
+                true -> {
+                    ok = false
+                    break
+                }
+            }
+        }
+        when ok {
+            true -> { return true }
+        }
+    }
+    return false
+}
+
+action resolve_recursive(file_path: String) -> String {
+    let src: String = fs_native.read_file(file_path, 524288)
+    when src.len() == 0 {
+        true -> { return "" }
+    }
+
+    let toks: List = lexer.lex_tokenize(src)
+    let n: I64 = toks.len()
+    mut merged_deps: String = ""
+
+    for i in 0..n {
+        let id: String = token.tok_id_str(toks[i])
+        let v: String = token.tok_val(toks[i])
+        when id != "43" && v == "use" {
+            true -> {
+                when i + 1 < n {
+                    true -> {
+                        when token.tok_id_str(toks[i + 1]) == "44" {
+                            true -> {
+                                mut mod_path: String = token.tok_val(toks[i + 1])
+                                mut k: I64 = i + 2
+                                for step in 0..8 {
+                                    when k + 1 < n {
+                                        true -> {
+                                            when token.tok_val(toks[k]) == "." && token.tok_id_str(toks[k + 1]) == "44" {
+                                                true -> {
+                                                    mod_path = mod_path + "/" + token.tok_val(toks[k + 1])
+                                                    k = k + 2
+                                                }
+                                                _ -> { break }
+                                            }
+                                        }
+                                        _ -> { break }
+                                    }
+                                }
+
+                                when mod_path != "Studio" {
+                                    true -> {
+                                        let key: String = "|" + mod_path + "|"
+                                        when !str_contains(BuildGraph.visited, key) {
+                                            true -> {
+                                                BuildGraph.visited = BuildGraph.visited + key
+                                                let dep_file: String = mod_path + ".evon"
+                                                let dep_code: String = resolve_recursive(dep_file)
+                                                when dep_code.len() > 0 {
+                                                    true -> {
+                                                        print("[evon_self] Modulo enlazado: " + dep_file)
+                                                        merged_deps = merged_deps + dep_code + "\n"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return merged_deps + src
+}
+
+pub action build_file(entrada: String, ir_path: String, bin_path: String) -> I32 {
+    let nodos: I64 = lock.lock_verify(".evon/nodes.lock")
+    when nodos == 0 {
+        true -> {
+            print("[evon_self] Continuando sin grafo previo...")
+        }
+    }
+
+    print("[evon_self] Leyendo: " + entrada)
+    BuildGraph.visited = "|" + entrada + "|"
+    let full_src: String = resolve_recursive(entrada)
+
+    let tokens: List = lexer.lex_tokenize(full_src)
+    print("[evon_self] Tokens generados: " + tokens.len())
+
+    let ir_code: String = parser.parse_compile_tokens(tokens)
+    fs_native.write_file(ir_path, ir_code)
+    print("[evon_self] LLVM IR guardado en: " + ir_path)
+
+    let rc: I32 = system("clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path)
+    when rc == 0 {
+        true -> {
+            print("[evon_self] Binario nativo creado: " + bin_path)
+        }
+        _ -> {
+            print("[evon_self] Error al enlazar con clang")
+        }
+    }
+    return rc
+}

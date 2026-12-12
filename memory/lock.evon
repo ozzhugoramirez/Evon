@@ -1,88 +1,67 @@
 module lock
 
-
 use fs_native
 
-pub func lock_count_pattern(src: String, pattern: String) -> I64 {
-    let n: I64 = src.len()
-    let m: I64 = pattern.len()
-    when m == 0 || m > n {
-        true -> { return 0 }
-    }
+pub func lock_count_pattern(src, pattern: String) -> I64 {
+    let n = src.len()
+    let m = pattern.len()
+    when m == 0 || m > n { return 0 }
 
-    mut count: I64 = 0
-    let limit: I64 = n - m + 1
+    mut count = 0
+    let limit = n - m + 1
     for i in 0..limit {
-        mut matched: Bool = true
+        mut matched = true
         for j in 0..m {
-            let idx: I64 = i + j
+            let idx = i + j
             when src[idx] != pattern[j] {
-                true -> {
-                    matched = false
-                    break
-                }
+                matched = false
+                break
             }
         }
-        when matched {
-            true -> { count = count + 1 }
-        }
+        when matched { count = count + 1 }
     }
     return count
 }
 
-pub func lock_extract_quoted_after(src: String, key: String) -> String {
-    let n: I64 = src.len()
-    let m: I64 = key.len()
-    when m == 0 || m > n {
-        true -> { return "" }
-    }
+pub func lock_extract_quoted_after(src, key: String) -> String {
+    let n = src.len()
+    let m = key.len()
+    when m == 0 || m > n { return "" }
 
-    let limit: I64 = n - m + 1
+    let limit = n - m + 1
     for i in 0..limit {
-        mut matched: Bool = true
+        mut matched = true
         for j in 0..m {
-            let idx: I64 = i + j
+            let idx = i + j
             when src[idx] != key[j] {
-                true -> {
-                    matched = false
-                    break
-                }
+                matched = false
+                break
             }
         }
 
         when matched {
-            true -> {
-                mut pos: I64 = i + m
-                mut val_start: I64 = pos
-                mut found_quote: Bool = false
+            let pos = i + m
+            mut val_start = pos
+            mut found_quote = false
 
-                for k in pos..n {
-                    let ch_q: String = src[k]
-                    when ch_q == "\"" {
-                        true -> {
-                            val_start = k + 1
-                            found_quote = true
-                            break
-                        }
-                    }
-                    when ch_q == "\n" {
-                        true -> { break }
-                    }
+            for k in pos..n {
+                let ch_q = src[k]
+                when ch_q == "\"" {
+                    val_start = k + 1
+                    found_quote = true
+                    break
                 }
+                when ch_q == "\n" { break }
+            }
 
-                when found_quote {
-                    true -> {
-                        mut res: String = ""
-                        for k in val_start..n {
-                            let ch: String = src[k]
-                            when ch == "\"" {
-                                true -> { return res }
-                            }
-                            res = res + ch
-                        }
-                        return res
-                    }
+            when found_quote {
+                mut res = ""
+                for k in val_start..n {
+                    let ch = src[k]
+                    when ch == "\"" { return res }
+                    res = res + ch
                 }
+                return res
             }
         }
     }
@@ -90,25 +69,21 @@ pub func lock_extract_quoted_after(src: String, key: String) -> String {
 }
 
 pub func lock_verify(lock_path: String) -> I64 {
-    let content: String = fs_native.read_file(lock_path, 32768)
-    let size: I64 = content.len()
+    let content = fs_native.read_file(lock_path, 32768)
+    let size = content.len()
 
     when size == 0 {
-        true -> {
-            print("[IMMUNE SYSTEM / evon_self] Aviso: no se encontro " + lock_path)
-            return 0
-        }
+        print("[IMMUNE SYSTEM / evon_self] Aviso: no se encontro " + lock_path)
+        return 0
     }
 
-    let proyecto: String = lock_extract_quoted_after(content, "project ")
-    let total_files: I64 = lock_count_pattern(content, "file \"")
-    mut total_nodes: I64 = lock_count_pattern(content, "node \"")
+    let proyecto = lock_extract_quoted_after(content, "project ")
+    let total_files = lock_count_pattern(content, "file \"")
+    mut total_nodes = lock_count_pattern(content, "node \"")
     when total_nodes == 0 {
-        true -> {
-            total_nodes = lock_count_pattern(content, "uuid:")
-        }
+        total_nodes = lock_count_pattern(content, "uuid:")
     }
-    let total_hashes: I64 = lock_count_pattern(content, "hash:")
+    let total_hashes = lock_count_pattern(content, "hash:")
 
     print("[IMMUNE SYSTEM / evon_self] Lockfile verificado: " + lock_path)
     print("  - Proyecto: " + proyecto)

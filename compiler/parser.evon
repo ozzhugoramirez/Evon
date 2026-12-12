@@ -17,14 +17,15 @@ state ParserState {
     mut struct_defs: String = ""
     mut struct_field_idx: String = ""
     mut struct_field_ty: String = ""
+    mut rules_list: String = ""
     mut globals_out: String = ""
     mut funcs_out: String = ""
     mut body_out: String = ""
 }
 
 action emit_ir(line: String) {
-    when ParserState.in_func {
-        true -> { ParserState.funcs_out = ParserState.funcs_out + line }
+    when {
+        ParserState.in_func -> { ParserState.funcs_out = ParserState.funcs_out + line }
         _ -> { ParserState.body_out = ParserState.body_out + line }
     }
 }
@@ -34,11 +35,27 @@ action next_label(prefix: String) -> String {
     return prefix + "." + ParserState.lbl_counter
 }
 
+action emit_rules_check() {
+    let tbl = ParserState.rules_list
+    mut cur = ""
+    for ch in tbl {
+        when {
+            ch == "|" -> {
+                when cur != "" {
+                    emit_ir(codegen_llvm.ll_call_typed("", "void", "__rule_" + cur, ""))
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+}
+
 func strip_struct_prefix(ll_ty: String) -> String {
-    let n: I64 = ll_ty.len()
-    when n > 8 && ll_ty[0] == "%" && ll_ty[1] == "s" {
-        true -> {
-            mut res: String = ""
+    let n = ll_ty.len()
+    when n > 8 {
+        when ll_ty[0] == "%" && ll_ty[1] == "s" {
+            mut res = ""
             for k in 8..n {
                 res = res + ll_ty[k]
             }
@@ -48,312 +65,308 @@ func strip_struct_prefix(ll_ty: String) -> String {
     return ""
 }
 
-pub func evon_type_to_ll(tname: String) -> String {
-    when tname == "String" || tname == "Ptr" {
-        true -> { return "ptr" }
-    }
-    when tname == "List" {
-        true -> { return "%evon.list" }
-    }
-    when tname == "I32" {
-        true -> { return "i32" }
-    }
-    when tname == "Bool" {
-        true -> { return "i1" }
-    }
-    when tname == "Void" || tname == "" {
-        true -> { return "void" }
-    }
-    when lookup_table(ParserState.struct_defs, tname, "") != "" {
-        true -> { return "%struct." + tname }
-    }
-    return "i64"
-}
-
-func lookup_table(tbl: String, key: String, fallback: String) -> String {
-    let needle: String = "|" + key + ":"
-    let n: I64 = tbl.len()
-    let m: I64 = needle.len()
-    when m == 0 || m > n {
-        true -> { return fallback }
-    }
-    let limit: I64 = n - m + 1
+func lookup_table(tbl, key, fallback: String) -> String {
+    let needle = "|" + key + ":"
+    let n = tbl.len()
+    let m = needle.len()
+    when m == 0 || m > n { return fallback }
+    let limit = n - m + 1
     for i in 0..limit {
-        mut ok: Bool = true
+        mut ok = true
         for j in 0..m {
-            let idx: I64 = i + j
+            let idx = i + j
             when tbl[idx] != needle[j] {
-                true -> {
-                    ok = false
-                    break
-                }
+                ok = false
+                break
             }
         }
         when ok {
-            true -> {
-                mut res: String = ""
-                let start_k: I64 = i + m
-                for k in start_k..n {
-                    let ch: String = tbl[k]
-                    when ch == "|" {
-                        true -> { return res }
-                    }
-                    res = res + ch
-                }
-                return res
+            mut res = ""
+            let start_k = i + m
+            for k in start_k..n {
+                let ch = tbl[k]
+                when ch == "|" { return res }
+                res = res + ch
             }
+            return res
         }
     }
     return fallback
 }
 
-pub func parse_is_arith_op(val: String) -> Bool {
-    when val == "+" || val == "-" || val == "*" || val == "/" {
-        true -> { return true }
-    }
-    return false
+pub func evon_type_to_ll(tname: String) -> String {
+    when tname == "String" || tname == "Ptr" { return "ptr" }
+    when tname == "List" { return "%evon.list" }
+    when tname == "I32" { return "i32" }
+    when tname == "Bool" { return "i1" }
+    when tname == "Void" || tname == "" { return "void" }
+    when lookup_table(ParserState.struct_defs, tname, "") != "" { return "%struct." + tname }
+    return "i64"
 }
 
-pub func parse_is_cmp_op(val: String) -> Bool {
-    when val == "==" || val == "!=" || val == "<" || val == ">" || val == "<=" || val == ">=" {
-        true -> { return true }
-    }
-    return false
-}
+pub func parse_is_arith_op(val: String) -> Bool =>
+    val == "+" || val == "-" || val == "*" || val == "/"
 
-func find_top_op(tokens: List, start_idx: I64, end_idx: I64, target_level: I64) -> I64 {
-    mut b_depth: I64 = 0
+pub func parse_is_cmp_op(val: String) -> Bool =>
+    val == "==" || val == "!=" || val == "<" || val == ">" || val == "<=" || val == ">="
+
+func find_top_op(tokens: List, start_idx, end_idx, target_level: I64) -> I64 {
+    mut b_depth = 0
     for k in start_idx..end_idx {
-        when token.tok_id_str(tokens[k]) == "43" {
-            true -> { continue }
-        }
-        let vk: String = token.tok_val(tokens[k])
-        when vk == "(" || vk == "[" { true -> { b_depth = b_depth + 1 } }
-        when vk == ")" || vk == "]" { true -> { b_depth = b_depth - 1 } }
+        when token.tok_id_str(tokens[k]) == "43" { continue }
+        let vk = token.tok_val(tokens[k])
+        when vk == "(" || vk == "[" { b_depth = b_depth + 1 }
+        when vk == ")" || vk == "]" { b_depth = b_depth - 1 }
         when b_depth == 0 && k > start_idx {
-            true -> {
-                when target_level == 1 && vk == "||" { true -> { return k } }
-                when target_level == 2 && vk == "&&" { true -> { return k } }
-                when target_level == 3 && parse_is_cmp_op(vk) { true -> { return k } }
-                when target_level == 4 && (vk == "+" || vk == "-") { true -> { return k } }
-                when target_level == 5 && (vk == "*" || vk == "/") { true -> { return k } }
-            }
+            when target_level == 1 && vk == "||" { return k }
+            when target_level == 2 && vk == "&&" { return k }
+            when target_level == 3 && parse_is_cmp_op(vk) { return k }
+            when target_level == 4 && (vk == "+" || vk == "-") { return k }
+            when target_level == 5 && (vk == "*" || vk == "/") { return k }
         }
     }
     return -1
 }
 
-pub action parse_eval_expr(tokens: List, start_idx: I64, end_idx: I64, var_names: List, var_ptrs: List, var_types: List) -> String {
-    let span: I64 = end_idx - start_idx
+pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var_ptrs, var_types: List) -> String {
+    let span = end_idx - start_idx
 
     when span >= 3 && token.tok_id_str(tokens[start_idx]) != "43" && token.tok_val(tokens[start_idx]) == "(" && token.tok_id_str(tokens[end_idx - 1]) != "43" && token.tok_val(tokens[end_idx - 1]) == ")" {
-        true -> {
-            mut wraps_all: Bool = true
-            mut p_d: I64 = 0
-            let lim_p: I64 = end_idx - 1
-            for pk in start_idx..lim_p {
-                when token.tok_id_str(tokens[pk]) == "43" {
-                    true -> { continue }
-                }
-                let vpk: String = token.tok_val(tokens[pk])
-                when vpk == "(" { true -> { p_d = p_d + 1 } }
-                when vpk == ")" {
-                    true -> {
-                        p_d = p_d - 1
-                        when p_d == 0 {
-                            true -> { wraps_all = false }
-                        }
-                    }
-                }
+        mut wraps_all = true
+        mut p_d = 0
+        let lim_p = end_idx - 1
+        for pk in start_idx..lim_p {
+            when token.tok_id_str(tokens[pk]) == "43" { continue }
+            let vpk = token.tok_val(tokens[pk])
+            when vpk == "(" { p_d = p_d + 1 }
+            when vpk == ")" {
+                p_d = p_d - 1
+                when p_d == 0 { wraps_all = false }
             }
-            when wraps_all {
-                true -> {
-                    let inner_s: I64 = start_idx + 1
-                    let inner_e: I64 = end_idx - 1
-                    return parse_eval_expr(tokens, inner_s, inner_e, var_names, var_ptrs, var_types)
-                }
-            }
+        }
+        when wraps_all {
+            let inner_s = start_idx + 1
+            let inner_e = end_idx - 1
+            return parse_eval_expr(tokens, inner_s, inner_e, var_names, var_ptrs, var_types)
         }
     }
 
-    mut op_pos: I64 = -1
-    for lvl in 1..=5 {
-        let found_pos: I64 = find_top_op(tokens, start_idx, end_idx, lvl)
-        when found_pos > start_idx {
-            true -> {
-                op_pos = found_pos
-                break
+    // Operador pipe: lhs >> fn  o  lhs >> fn(arg2, ...)  o  lhs >> print
+    mut pipe_pos = -1
+    mut pipe_depth = 0
+    for pk in start_idx..end_idx {
+        when token.tok_id_str(tokens[pk]) == "43" { continue }
+        let vpk = token.tok_val(tokens[pk])
+        when vpk == "(" || vpk == "[" { pipe_depth = pipe_depth + 1 }
+        when vpk == ")" || vpk == "]" { pipe_depth = pipe_depth - 1 }
+        when pipe_depth == 0 && pk > start_idx && vpk == ">>" {
+            pipe_pos = pk
+        }
+    }
+
+    when pipe_pos > start_idx {
+        let lhs_ev = parse_eval_expr(tokens, start_idx, pipe_pos, var_names, var_ptrs, var_types)
+        let lhs_ty = token.tok_id_str(lhs_ev)
+        let lhs_val = token.tok_val(lhs_ev)
+
+        mut rhs_s = pipe_pos + 1
+        when rhs_s + 2 < end_idx {
+            when token.tok_val(tokens[rhs_s]) == "Studio" && token.tok_val(tokens[rhs_s + 1]) == "." {
+                rhs_s = rhs_s + 2
             }
+        }
+
+        let target_fn = token.tok_val(tokens[rhs_s])
+
+        when target_fn == "print" {
+            when {
+                lhs_ty == "ptr" -> { emit_ir(codegen_llvm.ll_print_str(lhs_val)) }
+                lhs_ty == "i1" -> {
+                    ParserState.reg_counter = ParserState.reg_counter + 1
+                    let pfx = "%pb" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_print_bool(lhs_val, pfx))
+                }
+                _ -> { emit_ir(codegen_llvm.ll_print_i64(lhs_val)) }
+            }
+            return "void:"
+        }
+
+        mut args_ir = lhs_ty + " " + lhs_val
+        when rhs_s + 2 < end_idx {
+            when token.tok_val(tokens[rhs_s + 1]) == "(" && token.tok_val(tokens[end_idx - 1]) == ")" {
+                let extra_s = rhs_s + 2
+                let extra_e = end_idx - 1
+                mut cur_s = extra_s
+                mut pd = 0
+                for ek in extra_s..extra_e {
+                    when token.tok_id_str(tokens[ek]) == "43" { continue }
+                    let vek = token.tok_val(tokens[ek])
+                    when vek == "(" || vek == "[" { pd = pd + 1 }
+                    when vek == ")" || vek == "]" { pd = pd - 1 }
+                    when vek == "," && pd == 0 {
+                        let a_ev = parse_eval_expr(tokens, cur_s, ek, var_names, var_ptrs, var_types)
+                        args_ir = args_ir + ", " + token.tok_id_str(a_ev) + " " + token.tok_val(a_ev)
+                        cur_s = ek + 1
+                    }
+                }
+                when cur_s < extra_e {
+                    let a_ev = parse_eval_expr(tokens, cur_s, extra_e, var_names, var_ptrs, var_types)
+                    args_ir = args_ir + ", " + token.tok_id_str(a_ev) + " " + token.tok_val(a_ev)
+                }
+            }
+        }
+
+        let ret_ty = lookup_table(ParserState.fn_sigs, target_fn, "i64")
+        when ret_ty == "void" {
+            emit_ir(codegen_llvm.ll_call_typed("", "void", target_fn, args_ir))
+            return "void:"
+        }
+        ParserState.reg_counter = ParserState.reg_counter + 1
+        let dst_reg = "%r" + ParserState.reg_counter
+        emit_ir(codegen_llvm.ll_call_typed(dst_reg, ret_ty, target_fn, args_ir))
+        return ret_ty + ":" + dst_reg
+    }
+
+    mut op_pos = -1
+    for lvl in 1..=5 {
+        let found_pos = find_top_op(tokens, start_idx, end_idx, lvl)
+        when found_pos > start_idx {
+            op_pos = found_pos
+            break
         }
     }
 
     when op_pos > start_idx {
-        true -> {
-            let op: String = token.tok_val(tokens[op_pos])
-            let rhs_start: I64 = op_pos + 1
-            let l_ev: String = parse_eval_expr(tokens, start_idx, op_pos, var_names, var_ptrs, var_types)
-            let r_ev: String = parse_eval_expr(tokens, rhs_start, end_idx, var_names, var_ptrs, var_types)
+        let op = token.tok_val(tokens[op_pos])
+        let rhs_start = op_pos + 1
+        let l_ev = parse_eval_expr(tokens, start_idx, op_pos, var_names, var_ptrs, var_types)
+        let r_ev = parse_eval_expr(tokens, rhs_start, end_idx, var_names, var_ptrs, var_types)
 
-            let l_ty: String = token.tok_id_str(l_ev)
-            let l_val: String = token.tok_val(l_ev)
-            let r_ty: String = token.tok_id_str(r_ev)
-            let r_val: String = token.tok_val(r_ev)
+        let l_ty = token.tok_id_str(l_ev)
+        let l_val = token.tok_val(l_ev)
+        let r_ty = token.tok_id_str(r_ev)
+        let r_val = token.tok_val(r_ev)
 
-            when op == "&&" {
-                true -> {
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_and_i1(dst_reg, l_val, r_val))
-                    return "i1:" + dst_reg
-                }
-            }
-            when op == "||" {
-                true -> {
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_or_i1(dst_reg, l_val, r_val))
-                    return "i1:" + dst_reg
-                }
-            }
-
-            when op == "+" && (l_ty == "ptr" || r_ty == "ptr") {
-                true -> {
-                    mut l_ptr: String = l_val
-                    mut r_ptr: String = r_val
-                    when l_ty == "i64" {
-                        true -> {
-                            ParserState.reg_counter = ParserState.reg_counter + 1
-                            l_ptr = "%r" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_i64_to_str(l_ptr, l_val))
-                        }
-                    }
-                    when r_ty == "i64" {
-                        true -> {
-                            ParserState.reg_counter = ParserState.reg_counter + 1
-                            r_ptr = "%r" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_i64_to_str(r_ptr, r_val))
-                        }
-                    }
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    let pfx: String = "%sc" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_str_concat(dst_reg, l_ptr, r_ptr, pfx))
-                    return "ptr:" + dst_reg
-                }
-            }
-
-            when (op == "==" || op == "!=") && l_ty == "ptr" && r_ty == "ptr" {
-                true -> {
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let tmp_reg: String = "%r" + ParserState.reg_counter
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_strcmp_eq(dst_reg, op, l_val, r_val, tmp_reg))
-                    return "i1:" + dst_reg
-                }
-            }
-
+        when op == "&&" {
             ParserState.reg_counter = ParserState.reg_counter + 1
-            let dst_reg: String = "%r" + ParserState.reg_counter
-            when parse_is_cmp_op(op) {
-                true -> {
-                    mut cmp_ty: String = "i64"
-                    when l_ty == "i32" || r_ty == "i32" { true -> { cmp_ty = "i32" } }
-                    when l_ty == "i1" && r_ty == "i1" { true -> { cmp_ty = "i1" } }
-                    emit_ir(codegen_llvm.ll_cmp_typed(dst_reg, cmp_ty, op, l_val, r_val))
-                    return "i1:" + dst_reg
-                }
-                _ -> {
-                    emit_ir(codegen_llvm.ll_binop_i64(dst_reg, op, l_val, r_val))
-                    return "i64:" + dst_reg
-                }
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_and_i1(dst_reg, l_val, r_val))
+            return "i1:" + dst_reg
+        }
+        when op == "||" {
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_or_i1(dst_reg, l_val, r_val))
+            return "i1:" + dst_reg
+        }
+
+        when op == "+" && (l_ty == "ptr" || r_ty == "ptr") {
+            mut l_ptr = l_val
+            mut r_ptr = r_val
+            when l_ty == "i64" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                l_ptr = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_i64_to_str(l_ptr, l_val))
+            }
+            when r_ty == "i64" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                r_ptr = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_i64_to_str(r_ptr, r_val))
+            }
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            let pfx = "%sc" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_str_concat(dst_reg, l_ptr, r_ptr, pfx))
+            return "ptr:" + dst_reg
+        }
+
+        when (op == "==" || op == "!=") && l_ty == "ptr" && r_ty == "ptr" {
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let tmp_reg = "%r" + ParserState.reg_counter
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_strcmp_eq(dst_reg, op, l_val, r_val, tmp_reg))
+            return "i1:" + dst_reg
+        }
+
+        ParserState.reg_counter = ParserState.reg_counter + 1
+        let dst_reg = "%r" + ParserState.reg_counter
+        when {
+            parse_is_cmp_op(op) -> {
+                mut cmp_ty = "i64"
+                when l_ty == "i32" || r_ty == "i32" { cmp_ty = "i32" }
+                when l_ty == "i1" && r_ty == "i1" { cmp_ty = "i1" }
+                emit_ir(codegen_llvm.ll_cmp_typed(dst_reg, cmp_ty, op, l_val, r_val))
+                return "i1:" + dst_reg
+            }
+            _ -> {
+                emit_ir(codegen_llvm.ll_binop_i64(dst_reg, op, l_val, r_val))
+                return "i64:" + dst_reg
             }
         }
     }
 
     when span >= 2 && token.tok_id_str(tokens[start_idx]) != "43" {
-        true -> {
-            let v_pre: String = token.tok_val(tokens[start_idx])
-            when v_pre == "!" {
-                true -> {
-                    let sub_s: I64 = start_idx + 1
-                    let sub_ev: String = parse_eval_expr(tokens, sub_s, end_idx, var_names, var_ptrs, var_types)
-                    let sub_val: String = token.tok_val(sub_ev)
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_not_i1(dst_reg, sub_val))
-                    return "i1:" + dst_reg
-                }
-            }
-            when v_pre == "-" {
-                true -> {
-                    let sub_s: I64 = start_idx + 1
-                    let sub_ev: String = parse_eval_expr(tokens, sub_s, end_idx, var_names, var_ptrs, var_types)
-                    let sub_val: String = token.tok_val(sub_ev)
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_neg_i64(dst_reg, sub_val))
-                    return "i64:" + dst_reg
-                }
-            }
+        let v_pre = token.tok_val(tokens[start_idx])
+        when v_pre == "!" {
+            let sub_s = start_idx + 1
+            let sub_ev = parse_eval_expr(tokens, sub_s, end_idx, var_names, var_ptrs, var_types)
+            let sub_val = token.tok_val(sub_ev)
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_not_i1(dst_reg, sub_val))
+            return "i1:" + dst_reg
+        }
+        when v_pre == "-" {
+            let sub_s = start_idx + 1
+            let sub_ev = parse_eval_expr(tokens, sub_s, end_idx, var_names, var_ptrs, var_types)
+            let sub_val = token.tok_val(sub_ev)
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_neg_i64(dst_reg, sub_val))
+            return "i64:" + dst_reg
         }
     }
 
     when span == 2 {
-        true -> {
-            when token.tok_val(tokens[start_idx]) == "[" && token.tok_val(tokens[start_idx + 1]) == "]" {
-                true -> {
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    let pfx: String = "%le" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_list_empty(dst_reg, pfx))
-                    return "%evon.list:" + dst_reg
-                }
-            }
+        when token.tok_val(tokens[start_idx]) == "[" && token.tok_val(tokens[start_idx + 1]) == "]" {
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            let pfx = "%le" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_list_empty(dst_reg, pfx))
+            return "%evon.list:" + dst_reg
         }
     }
 
     when span == 1 {
-        true -> {
-            let t0: String = tokens[start_idx]
-            let id0: String = token.tok_id_str(t0)
-            let v0: String = token.tok_val(t0)
+        let t0 = tokens[start_idx]
+        let id0 = token.tok_id_str(t0)
+        let v0 = token.tok_val(t0)
 
-            when id0 != "43" && (id0 == "41" || v0 == "true" || v0 == "false") {
-                true -> {
-                    when v0 == "true" {
-                        true -> { return "i1:1" }
-                        _ -> { return "i1:0" }
-                    }
-                }
+        when id0 != "43" && (id0 == "41" || v0 == "true" || v0 == "false") {
+            when {
+                v0 == "true" -> { return "i1:1" }
+                _ -> { return "i1:0" }
             }
+        }
 
-            when id0 == "42" {
-                true -> { return "i64:" + v0 }
-            }
+        when id0 == "42" { return "i64:" + v0 }
 
-            when id0 == "43" {
-                true -> {
-                    ParserState.str_counter = ParserState.str_counter + 1
-                    let sym: String = "@.str." + ParserState.str_counter
-                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, v0)
-                    return "ptr:" + sym
-                }
-            }
+        when id0 == "43" {
+            ParserState.str_counter = ParserState.str_counter + 1
+            let sym = "@.str." + ParserState.str_counter
+            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, v0)
+            return "ptr:" + sym
+        }
 
-            when id0 == "44" {
-                true -> {
-                    for vi in 0..var_names.len() {
-                        when var_names[vi] == v0 {
-                            true -> {
-                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                let r_name: String = "%r" + ParserState.reg_counter
-                                let vt: String = var_types[vi]
-                                emit_ir(codegen_llvm.ll_load(vt, r_name, var_ptrs[vi]))
-                                return vt + ":" + r_name
-                            }
-                        }
-                    }
+        when id0 == "44" {
+            for vi in 0..var_names.len() {
+                when var_names[vi] == v0 {
+                    ParserState.reg_counter = ParserState.reg_counter + 1
+                    let r_name = "%r" + ParserState.reg_counter
+                    let vt = var_types[vi]
+                    emit_ir(codegen_llvm.ll_load(vt, r_name, var_ptrs[vi]))
+                    return vt + ":" + r_name
                 }
             }
         }
@@ -361,45 +374,33 @@ pub action parse_eval_expr(tokens: List, start_idx: I64, end_idx: I64, var_names
 
     // Lectura de campo de state (MiEstado.campo) o struct (p.x)
     when span == 3 {
-        true -> {
-            let t_st: String = tokens[start_idx]
-            let t_dt: String = tokens[start_idx + 1]
-            let t_fl: String = tokens[start_idx + 2]
-            when token.tok_id_str(t_st) == "44" && token.tok_val(t_dt) == "." && token.tok_id_str(t_fl) == "44" {
-                true -> {
-                    let obj_name: String = token.tok_val(t_st)
-                    let fl_name: String = token.tok_val(t_fl)
-                    let f_ty: String = lookup_table(ParserState.state_fields, obj_name + "." + fl_name, "")
-                    when f_ty != "" {
-                        true -> {
+        let t_st = tokens[start_idx]
+        let t_dt = tokens[start_idx + 1]
+        let t_fl = tokens[start_idx + 2]
+        when token.tok_id_str(t_st) == "44" && token.tok_val(t_dt) == "." && token.tok_id_str(t_fl) == "44" {
+            let obj_name = token.tok_val(t_st)
+            let fl_name = token.tok_val(t_fl)
+            let f_ty = lookup_table(ParserState.state_fields, obj_name + "." + fl_name, "")
+            when f_ty != "" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let dst_reg = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_state_load(dst_reg, obj_name, fl_name, f_ty))
+                return f_ty + ":" + dst_reg
+            }
+            for vi in 0..var_names.len() {
+                when var_names[vi] == obj_name {
+                    let st_name = strip_struct_prefix(var_types[vi])
+                    when st_name != "" {
+                        let f_idx = lookup_table(ParserState.struct_field_idx, st_name + "." + fl_name, "")
+                        let sf_ty = lookup_table(ParserState.struct_field_ty, st_name + "." + fl_name, "")
+                        when f_idx != "" && sf_ty != "" {
                             ParserState.reg_counter = ParserState.reg_counter + 1
-                            let dst_reg: String = "%r" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_state_load(dst_reg, obj_name, fl_name, f_ty))
-                            return f_ty + ":" + dst_reg
-                        }
-                    }
-                    for vi in 0..var_names.len() {
-                        when var_names[vi] == obj_name {
-                            true -> {
-                                let st_name: String = strip_struct_prefix(var_types[vi])
-                                when st_name != "" {
-                                    true -> {
-                                        let f_idx: String = lookup_table(ParserState.struct_field_idx, st_name + "." + fl_name, "")
-                                        let sf_ty: String = lookup_table(ParserState.struct_field_ty, st_name + "." + fl_name, "")
-                                        when f_idx != "" && sf_ty != "" {
-                                            true -> {
-                                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                                let obj_reg: String = "%r" + ParserState.reg_counter
-                                                emit_ir(codegen_llvm.ll_load(var_types[vi], obj_reg, var_ptrs[vi]))
-                                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                                let dst_reg: String = "%r" + ParserState.reg_counter
-                                                emit_ir(codegen_llvm.ll_struct_get_field(dst_reg, st_name, obj_reg, f_idx))
-                                                return sf_ty + ":" + dst_reg
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            let obj_reg = "%r" + ParserState.reg_counter
+                            emit_ir(codegen_llvm.ll_load(var_types[vi], obj_reg, var_ptrs[vi]))
+                            ParserState.reg_counter = ParserState.reg_counter + 1
+                            let dst_reg = "%r" + ParserState.reg_counter
+                            emit_ir(codegen_llvm.ll_struct_get_field(dst_reg, st_name, obj_reg, f_idx))
+                            return sf_ty + ":" + dst_reg
                         }
                     }
                 }
@@ -408,366 +409,288 @@ pub action parse_eval_expr(tokens: List, start_idx: I64, end_idx: I64, var_names
     }
 
     when span == 5 {
-        true -> {
-            let v_dot: String = token.tok_val(tokens[start_idx + 1])
-            let v_m: String = token.tok_val(tokens[start_idx + 2])
-            let v_lp: String = token.tok_val(tokens[start_idx + 3])
-            let v_rp: String = token.tok_val(tokens[start_idx + 4])
-            when v_dot == "." && v_m == "len" && v_lp == "(" && v_rp == ")" {
-                true -> {
-                    let obj_end: I64 = start_idx + 1
-                    let obj_ev: String = parse_eval_expr(tokens, start_idx, obj_end, var_names, var_ptrs, var_types)
-                    let obj_ty: String = token.tok_id_str(obj_ev)
-                    let obj_val: String = token.tok_val(obj_ev)
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    when obj_ty == "%evon.list" {
-                        true -> {
-                            emit_ir(codegen_llvm.ll_list_len(dst_reg, obj_val))
-                            return "i64:" + dst_reg
-                        }
-                        _ -> {
-                            emit_ir(codegen_llvm.ll_strlen(dst_reg, obj_val))
-                            return "i64:" + dst_reg
-                        }
-                    }
+        let v_dot = token.tok_val(tokens[start_idx + 1])
+        let v_m = token.tok_val(tokens[start_idx + 2])
+        let v_lp = token.tok_val(tokens[start_idx + 3])
+        let v_rp = token.tok_val(tokens[start_idx + 4])
+        when v_dot == "." && v_m == "len" && v_lp == "(" && v_rp == ")" {
+            let obj_end = start_idx + 1
+            let obj_ev = parse_eval_expr(tokens, start_idx, obj_end, var_names, var_ptrs, var_types)
+            let obj_ty = token.tok_id_str(obj_ev)
+            let obj_val = token.tok_val(obj_ev)
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            when {
+                obj_ty == "%evon.list" -> {
+                    emit_ir(codegen_llvm.ll_list_len(dst_reg, obj_val))
+                    return "i64:" + dst_reg
+                }
+                _ -> {
+                    emit_ir(codegen_llvm.ll_strlen(dst_reg, obj_val))
+                    return "i64:" + dst_reg
                 }
             }
         }
     }
 
     when span >= 4 {
-        true -> {
-            let t_obj: String = tokens[start_idx]
-            let t_lb: String = tokens[start_idx + 1]
-            let t_rb: String = tokens[end_idx - 1]
-            when token.tok_id_str(t_obj) == "44" && token.tok_val(t_lb) == "[" && token.tok_val(t_rb) == "]" {
-                true -> {
-                    let obj_end: I64 = start_idx + 1
-                    let obj_ev: String = parse_eval_expr(tokens, start_idx, obj_end, var_names, var_ptrs, var_types)
-                    let obj_ty: String = token.tok_id_str(obj_ev)
-                    let obj_val: String = token.tok_val(obj_ev)
+        let t_obj = tokens[start_idx]
+        let t_lb = tokens[start_idx + 1]
+        let t_rb = tokens[end_idx - 1]
+        when token.tok_id_str(t_obj) == "44" && token.tok_val(t_lb) == "[" && token.tok_val(t_rb) == "]" {
+            let obj_end = start_idx + 1
+            let obj_ev = parse_eval_expr(tokens, start_idx, obj_end, var_names, var_ptrs, var_types)
+            let obj_ty = token.tok_id_str(obj_ev)
+            let obj_val = token.tok_val(obj_ev)
 
-                    let idx_start: I64 = start_idx + 2
-                    let idx_end: I64 = end_idx - 1
-                    let idx_ev: String = parse_eval_expr(tokens, idx_start, idx_end, var_names, var_ptrs, var_types)
-                    let idx_val: String = token.tok_val(idx_ev)
+            let idx_start = start_idx + 2
+            let idx_end = end_idx - 1
+            let idx_ev = parse_eval_expr(tokens, idx_start, idx_end, var_names, var_ptrs, var_types)
+            let idx_val = token.tok_val(idx_ev)
 
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    when obj_ty == "%evon.list" {
-                        true -> {
-                            let pfx: String = "%li" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_list_index_ptr(dst_reg, obj_val, idx_val, pfx))
-                            return "ptr:" + dst_reg
-                        }
-                        _ -> {
-                            let pfx: String = "%si" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_str_index(dst_reg, obj_val, idx_val, pfx))
-                            return "ptr:" + dst_reg
-                        }
-                    }
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            when {
+                obj_ty == "%evon.list" -> {
+                    let pfx = "%li" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_list_index_ptr(dst_reg, obj_val, idx_val, pfx))
+                    return "ptr:" + dst_reg
+                }
+                _ -> {
+                    let pfx = "%si" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_str_index(dst_reg, obj_val, idx_val, pfx))
+                    return "ptr:" + dst_reg
                 }
             }
         }
     }
 
     when span >= 5 {
-        true -> {
-            let t_mod: String = tokens[start_idx]
-            let t_dot: String = tokens[start_idx + 1]
-            let t_fn: String = tokens[start_idx + 2]
-            let t_lp: String = tokens[start_idx + 3]
-            let t_rp: String = tokens[end_idx - 1]
-            when token.tok_id_str(t_mod) == "44" && token.tok_val(t_dot) == "." && token.tok_id_str(t_fn) == "44" && token.tok_val(t_lp) == "(" && token.tok_val(t_rp) == ")" {
-                true -> {
-                    let fn_start: I64 = start_idx + 2
-                    return parse_eval_expr(tokens, fn_start, end_idx, var_names, var_ptrs, var_types)
-                }
-            }
+        let t_mod = tokens[start_idx]
+        let t_dot = tokens[start_idx + 1]
+        let t_fn = tokens[start_idx + 2]
+        let t_lp = tokens[start_idx + 3]
+        let t_rp = tokens[end_idx - 1]
+        when token.tok_id_str(t_mod) == "44" && token.tok_val(t_dot) == "." && token.tok_id_str(t_fn) == "44" && token.tok_val(t_lp) == "(" && token.tok_val(t_rp) == ")" {
+            let fn_start = start_idx + 2
+            return parse_eval_expr(tokens, fn_start, end_idx, var_names, var_ptrs, var_types)
         }
     }
 
     // Construccion de struct o llamada a funcion
     when span >= 3 {
-        true -> {
-            let t_fn: String = tokens[start_idx]
-            let t_lp: String = tokens[start_idx + 1]
-            let t_rp: String = tokens[end_idx - 1]
-            when token.tok_id_str(t_fn) == "44" && token.tok_val(t_lp) == "(" && token.tok_val(t_rp) == ")" {
-                true -> {
-                    mut fn_name: String = token.tok_val(t_fn)
-                    let args_start: I64 = start_idx + 2
-                    let args_end: I64 = end_idx - 1
+        let t_fn = tokens[start_idx]
+        let t_lp = tokens[start_idx + 1]
+        let t_rp = tokens[end_idx - 1]
+        when token.tok_id_str(t_fn) == "44" && token.tok_val(t_lp) == "(" && token.tok_val(t_rp) == ")" {
+            mut fn_name = token.tok_val(t_fn)
+            let args_start = start_idx + 2
+            let args_end = end_idx - 1
 
-                    // Constructor de struct: Punto(10, 20) o Punto(x: 10, y: 20)
-                    when lookup_table(ParserState.struct_defs, fn_name, "") != "" {
-                        true -> {
+            when lookup_table(ParserState.struct_defs, fn_name, "") != "" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let tmp_ptr = "%st_" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_struct_alloca(fn_name, tmp_ptr))
+
+                when args_start < args_end {
+                    mut cur_start = args_start
+                    mut p_depth = 0
+                    mut f_pos = 0
+                    for k in args_start..args_end {
+                        when token.tok_id_str(tokens[k]) == "43" { continue }
+                        let vk = token.tok_val(tokens[k])
+                        when vk == "(" || vk == "[" { p_depth = p_depth + 1 }
+                        when vk == ")" || vk == "]" { p_depth = p_depth - 1 }
+                        when vk == "," && p_depth == 0 {
+                            mut val_start = cur_start
+                            mut f_idx_str = "" + f_pos
+                            when cur_start + 2 <= k {
+                                when token.tok_id_str(tokens[cur_start]) == "44" && token.tok_val(tokens[cur_start + 1]) == ":" {
+                                    let named_f = token.tok_val(tokens[cur_start])
+                                    f_idx_str = lookup_table(ParserState.struct_field_idx, fn_name + "." + named_f, f_idx_str)
+                                    val_start = cur_start + 2
+                                }
+                            }
+                            let arg_ev = parse_eval_expr(tokens, val_start, k, var_names, var_ptrs, var_types)
+                            let arg_ty = token.tok_id_str(arg_ev)
+                            let arg_val = token.tok_val(arg_ev)
                             ParserState.reg_counter = ParserState.reg_counter + 1
-                            let tmp_ptr: String = "%st_" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_struct_alloca(fn_name, tmp_ptr))
-
-                            when args_start < args_end {
-                                true -> {
-                                    mut cur_start: I64 = args_start
-                                    mut p_depth: I64 = 0
-                                    mut f_pos: I64 = 0
-                                    for k in args_start..args_end {
-                                        when token.tok_id_str(tokens[k]) == "43" {
-                                            true -> { continue }
-                                        }
-                                        let vk: String = token.tok_val(tokens[k])
-                                        when vk == "(" || vk == "[" { true -> { p_depth = p_depth + 1 } }
-                                        when vk == ")" || vk == "]" { true -> { p_depth = p_depth - 1 } }
-                                        when vk == "," && p_depth == 0 {
-                                            true -> {
-                                                mut val_start: I64 = cur_start
-                                                mut f_idx_str: String = "" + f_pos
-                                                when cur_start + 2 <= k && token.tok_id_str(tokens[cur_start]) == "44" && token.tok_val(tokens[cur_start + 1]) == ":" {
-                                                    true -> {
-                                                        let named_f: String = token.tok_val(tokens[cur_start])
-                                                        f_idx_str = lookup_table(ParserState.struct_field_idx, fn_name + "." + named_f, f_idx_str)
-                                                        val_start = cur_start + 2
-                                                    }
-                                                }
-                                                let arg_ev: String = parse_eval_expr(tokens, val_start, k, var_names, var_ptrs, var_types)
-                                                let arg_ty: String = token.tok_id_str(arg_ev)
-                                                let arg_val: String = token.tok_val(arg_ev)
-                                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                                let pfx: String = "%sf" + ParserState.reg_counter
-                                                emit_ir(codegen_llvm.ll_struct_set_field(fn_name, tmp_ptr, f_idx_str, arg_ty, arg_val, pfx))
-                                                f_pos = f_pos + 1
-                                                cur_start = k + 1
-                                            }
-                                        }
-                                    }
-                                    when cur_start < args_end {
-                                        true -> {
-                                            mut val_start: I64 = cur_start
-                                            mut f_idx_str: String = "" + f_pos
-                                            when cur_start + 2 <= args_end && token.tok_id_str(tokens[cur_start]) == "44" && token.tok_val(tokens[cur_start + 1]) == ":" {
-                                                true -> {
-                                                    let named_f: String = token.tok_val(tokens[cur_start])
-                                                    f_idx_str = lookup_table(ParserState.struct_field_idx, fn_name + "." + named_f, f_idx_str)
-                                                    val_start = cur_start + 2
-                                                }
-                                            }
-                                            let arg_ev: String = parse_eval_expr(tokens, val_start, args_end, var_names, var_ptrs, var_types)
-                                            let arg_ty: String = token.tok_id_str(arg_ev)
-                                            let arg_val: String = token.tok_val(arg_ev)
-                                            ParserState.reg_counter = ParserState.reg_counter + 1
-                                            let pfx: String = "%sf" + ParserState.reg_counter
-                                            emit_ir(codegen_llvm.ll_struct_set_field(fn_name, tmp_ptr, f_idx_str, arg_ty, arg_val, pfx))
-                                        }
-                                    }
-                                }
-                            }
-
-                            ParserState.reg_counter = ParserState.reg_counter + 1
-                            let dst_reg: String = "%r" + ParserState.reg_counter
-                            let st_ll: String = "%struct." + fn_name
-                            emit_ir(codegen_llvm.ll_load(st_ll, dst_reg, tmp_ptr))
-                            return st_ll + ":" + dst_reg
+                            let pfx = "%sf" + ParserState.reg_counter
+                            emit_ir(codegen_llvm.ll_struct_set_field(fn_name, tmp_ptr, f_idx_str, arg_ty, arg_val, pfx))
+                            f_pos = f_pos + 1
+                            cur_start = k + 1
                         }
                     }
-
-                    when fn_name == "argc" { true -> { fn_name = "evon_argc" } }
-                    when fn_name == "argv" { true -> { fn_name = "evon_argv" } }
-
-                    mut args_ir: String = ""
-                    mut arg_count: I64 = 0
-
-                    when args_start < args_end {
-                        true -> {
-                            mut cur_start: I64 = args_start
-                            mut p_depth: I64 = 0
-                            for k in args_start..args_end {
-                                when token.tok_id_str(tokens[k]) == "43" {
-                                    true -> { continue }
-                                }
-                                let vk: String = token.tok_val(tokens[k])
-                                when vk == "(" || vk == "[" { true -> { p_depth = p_depth + 1 } }
-                                when vk == ")" || vk == "]" { true -> { p_depth = p_depth - 1 } }
-                                when vk == "," && p_depth == 0 {
-                                    true -> {
-                                        let arg_ev: String = parse_eval_expr(tokens, cur_start, k, var_names, var_ptrs, var_types)
-                                        let arg_ty: String = token.tok_id_str(arg_ev)
-                                        let arg_val: String = token.tok_val(arg_ev)
-                                        when arg_count > 0 {
-                                            true -> { args_ir = args_ir + ", " }
-                                        }
-                                        args_ir = args_ir + arg_ty + " " + arg_val
-                                        arg_count = arg_count + 1
-                                        cur_start = k + 1
-                                    }
-                                }
-                            }
-                            when cur_start < args_end {
-                                true -> {
-                                    let arg_ev: String = parse_eval_expr(tokens, cur_start, args_end, var_names, var_ptrs, var_types)
-                                    let arg_ty: String = token.tok_id_str(arg_ev)
-                                    let arg_val: String = token.tok_val(arg_ev)
-                                    when arg_count > 0 {
-                                        true -> { args_ir = args_ir + ", " }
-                                    }
-                                    args_ir = args_ir + arg_ty + " " + arg_val
-                                }
+                    when cur_start < args_end {
+                        mut val_start = cur_start
+                        mut f_idx_str = "" + f_pos
+                        when cur_start + 2 <= args_end {
+                            when token.tok_id_str(tokens[cur_start]) == "44" && token.tok_val(tokens[cur_start + 1]) == ":" {
+                                let named_f = token.tok_val(tokens[cur_start])
+                                f_idx_str = lookup_table(ParserState.struct_field_idx, fn_name + "." + named_f, f_idx_str)
+                                val_start = cur_start + 2
                             }
                         }
+                        let arg_ev = parse_eval_expr(tokens, val_start, args_end, var_names, var_ptrs, var_types)
+                        let arg_ty = token.tok_id_str(arg_ev)
+                        let arg_val = token.tok_val(arg_ev)
+                        ParserState.reg_counter = ParserState.reg_counter + 1
+                        let pfx = "%sf" + ParserState.reg_counter
+                        emit_ir(codegen_llvm.ll_struct_set_field(fn_name, tmp_ptr, f_idx_str, arg_ty, arg_val, pfx))
                     }
+                }
 
-                    let ret_ty: String = lookup_table(ParserState.fn_sigs, fn_name, "i64")
-                    when ret_ty == "void" {
-                        true -> {
-                            emit_ir(codegen_llvm.ll_call_typed("", "void", fn_name, args_ir))
-                            return "void:"
-                        }
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let dst_reg = "%r" + ParserState.reg_counter
+                let st_ll = "%struct." + fn_name
+                emit_ir(codegen_llvm.ll_load(st_ll, dst_reg, tmp_ptr))
+                return st_ll + ":" + dst_reg
+            }
+
+            when fn_name == "argc" { fn_name = "evon_argc" }
+            when fn_name == "argv" { fn_name = "evon_argv" }
+
+            mut args_ir = ""
+            mut arg_count = 0
+
+            when args_start < args_end {
+                mut cur_start = args_start
+                mut p_depth = 0
+                for k in args_start..args_end {
+                    when token.tok_id_str(tokens[k]) == "43" { continue }
+                    let vk = token.tok_val(tokens[k])
+                    when vk == "(" || vk == "[" { p_depth = p_depth + 1 }
+                    when vk == ")" || vk == "]" { p_depth = p_depth - 1 }
+                    when vk == "," && p_depth == 0 {
+                        let arg_ev = parse_eval_expr(tokens, cur_start, k, var_names, var_ptrs, var_types)
+                        let arg_ty = token.tok_id_str(arg_ev)
+                        let arg_val = token.tok_val(arg_ev)
+                        when arg_count > 0 { args_ir = args_ir + ", " }
+                        args_ir = args_ir + arg_ty + " " + arg_val
+                        arg_count = arg_count + 1
+                        cur_start = k + 1
                     }
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let dst_reg: String = "%r" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_call_typed(dst_reg, ret_ty, fn_name, args_ir))
-                    return ret_ty + ":" + dst_reg
+                }
+                when cur_start < args_end {
+                    let arg_ev = parse_eval_expr(tokens, cur_start, args_end, var_names, var_ptrs, var_types)
+                    let arg_ty = token.tok_id_str(arg_ev)
+                    let arg_val = token.tok_val(arg_ev)
+                    when arg_count > 0 { args_ir = args_ir + ", " }
+                    args_ir = args_ir + arg_ty + " " + arg_val
                 }
             }
+
+            let ret_ty = lookup_table(ParserState.fn_sigs, fn_name, "i64")
+            when ret_ty == "void" {
+                emit_ir(codegen_llvm.ll_call_typed("", "void", fn_name, args_ir))
+                return "void:"
+            }
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_call_typed(dst_reg, ret_ty, fn_name, args_ir))
+            return ret_ty + ":" + dst_reg
         }
     }
 
     return "i64:0"
 }
 
-action find_matching_brace(tokens: List, open_idx: I64, range_end: I64) -> I64 {
-    mut depth: I64 = 1
-    let start_scan: I64 = open_idx + 1
+action find_matching_brace(tokens: List, open_idx, range_end: I64) -> I64 {
+    mut depth = 1
+    let start_scan = open_idx + 1
     for k in start_scan..range_end {
-        when token.tok_id_str(tokens[k]) == "43" {
-            true -> { continue }
-        }
-        let vk: String = token.tok_val(tokens[k])
-        when vk == "{" { true -> { depth = depth + 1 } }
+        when token.tok_id_str(tokens[k]) == "43" { continue }
+        let vk = token.tok_val(tokens[k])
+        when vk == "{" { depth = depth + 1 }
         when vk == "}" {
-            true -> {
-                depth = depth - 1
-                when depth == 0 {
-                    true -> { return k }
-                }
-            }
+            depth = depth - 1
+            when depth == 0 { return k }
         }
     }
     return range_end
 }
 
-func has_when_arrows(tokens: List, start_idx: I64, end_idx: I64) -> Bool {
-    mut w_depth: I64 = 0
+func has_when_arrows(tokens: List, start_idx, end_idx: I64) -> Bool {
+    mut w_depth = 0
     for wk in start_idx..end_idx {
-        when token.tok_id_str(tokens[wk]) == "43" {
-            true -> { continue }
-        }
-        let vwk: String = token.tok_val(tokens[wk])
-        when vwk == "{" { true -> { w_depth = w_depth + 1 } }
-        when vwk == "}" { true -> { w_depth = w_depth - 1 } }
-        when w_depth == 0 && vwk == "->" {
-            true -> { return true }
-        }
+        when token.tok_id_str(tokens[wk]) == "43" { continue }
+        let vwk = token.tok_val(tokens[wk])
+        when vwk == "{" { w_depth = w_depth + 1 }
+        when vwk == "}" { w_depth = w_depth - 1 }
+        when w_depth == 0 && vwk == "->" { return true }
     }
     return false
 }
 
-func is_stmt_boundary(tokens: List, j: I64, range_end: I64) -> Bool {
-    let tj: String = tokens[j]
-    let idj: String = token.tok_id_str(tj)
-    when idj == "43" {
-        true -> { return false }
-    }
-    let vj: String = token.tok_val(tj)
+func is_stmt_boundary(tokens: List, j, range_end: I64) -> Bool {
+    let tj = tokens[j]
+    let idj = token.tok_id_str(tj)
+    when idj == "43" { return false }
+    let vj = token.tok_val(tj)
     when idj == "10" || idj == "11" || idj == "12" || idj == "14" || idj == "15" || idj == "21" || idj == "30" || idj == "32" {
-        true -> { return true }
+        return true
     }
-    when vj == "print" || vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "struct" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "main" || vj == "start" || vj == "allow" || vj == "runtime" || vj == "deny" {
-        true -> { return true }
-    }
-    when vj == "target" && j + 1 < range_end && token.tok_id_str(tokens[j + 1]) == "43" {
-        true -> { return true }
+    when vj == "print" || vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "Studio" || vj == "struct" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" {
+        return true
     }
     when idj == "44" {
-        true -> {
-            when j + 1 < range_end {
-                true -> {
-                    when token.tok_val(tokens[j + 1]) == "=" {
-                        true -> { return true }
-                    }
-                }
-            }
-            when j + 3 < range_end {
-                true -> {
-                    when token.tok_val(tokens[j + 1]) == "." && token.tok_val(tokens[j + 3]) == "=" {
-                        true -> { return true }
-                    }
-                }
-            }
-            when j + 2 < range_end {
-                true -> {
-                    when token.tok_val(tokens[j + 1]) == "." && token.tok_val(tokens[j + 2]) == "push" {
-                        true -> { return true }
-                    }
-                }
-            }
+        when j + 1 < range_end {
+            when token.tok_val(tokens[j + 1]) == "=" { return true }
+        }
+        when j + 3 < range_end {
+            when token.tok_val(tokens[j + 1]) == "." && token.tok_val(tokens[j + 3]) == "=" { return true }
+        }
+        when j + 2 < range_end {
+            when token.tok_val(tokens[j + 1]) == "." && token.tok_val(tokens[j + 2]) == "push" { return true }
         }
     }
     return false
 }
 
 func is_expr_op_or_dot(tok: String) -> Bool {
-    when token.tok_id_str(tok) == "43" {
-        true -> { return false }
-    }
-    let v: String = token.tok_val(tok)
-    when v == "+" || v == "-" || v == "*" || v == "/" || v == "." || v == "!" {
-        true -> { return true }
-    }
-    when v == "==" || v == "!=" || v == "<" || v == ">" || v == "<=" || v == ">=" || v == "&&" || v == "||" {
-        true -> { return true }
+    when token.tok_id_str(tok) == "43" { return false }
+    let v = token.tok_val(tok)
+    when v == "+" || v == "-" || v == "*" || v == "/" || v == "." || v == "!" { return true }
+    when v == "==" || v == "!=" || v == "<" || v == ">" || v == "<=" || v == ">=" || v == "&&" || v == "||" || v == ">>" {
+        return true
     }
     return false
 }
 
-func scan_expr_end(tokens: List, expr_start: I64, range_end: I64) -> I64 {
-    mut depth: I64 = 0
-    mut end_p: I64 = expr_start
+func scan_expr_end(tokens: List, expr_start, range_end: I64) -> I64 {
+    mut depth = 0
+    mut end_p = expr_start
     for j in expr_start..range_end {
-        let tj: String = tokens[j]
-        let idj: String = token.tok_id_str(tj)
-        let vj: String = token.tok_val(tj)
+        let tj = tokens[j]
+        let idj = token.tok_id_str(tj)
+        let vj = token.tok_val(tj)
 
         when depth == 0 {
-            true -> {
-                when is_stmt_boundary(tokens, j, range_end) {
-                    true -> { break }
-                }
-                when j > expr_start {
-                    true -> {
-                        let prev_tok: String = tokens[j - 1]
-                        let is_cont: Bool = is_expr_op_or_dot(tj) || (idj != "43" && (vj == "(" || vj == "["))
-                        when !is_expr_op_or_dot(prev_tok) && !is_cont {
-                            true -> { break }
-                        }
+            when {
+                j > expr_start -> {
+                    let prev_tok = tokens[j - 1]
+                    when token.tok_val(prev_tok) != ">>" {
+                        when is_stmt_boundary(tokens, j, range_end) { break }
                     }
+                    let is_cont = is_expr_op_or_dot(tj) || (idj != "43" && (vj == "(" || vj == "["))
+                    when !is_expr_op_or_dot(prev_tok) && !is_cont { break }
+                }
+                _ -> {
+                    when is_stmt_boundary(tokens, j, range_end) { break }
                 }
             }
         }
 
         when idj != "43" {
-            true -> {
-                when vj == "(" || vj == "[" { true -> { depth = depth + 1 } }
-                when vj == ")" || vj == "]" { true -> { depth = depth - 1 } }
-            }
+            when vj == "(" || vj == "[" { depth = depth + 1 }
+            when vj == ")" || vj == "]" { depth = depth - 1 }
         }
         end_p = j + 1
     }
     return end_p
 }
 
-
-action parse_stmt_range(tokens: List, range_start: I64, range_end: I64, init_names: List, init_ptrs: List, init_types: List) {
+action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, init_ptrs, init_types: List) {
     mut var_names: List = []
     mut var_ptrs: List = []
     mut var_types: List = []
@@ -778,734 +701,540 @@ action parse_stmt_range(tokens: List, range_start: I64, range_end: I64, init_nam
         var_types.push(init_types[p_idx])
     }
 
-    mut i: I64 = range_start
-    let total_steps: I64 = range_end - range_start
+    mut i = range_start
+    let total_steps = range_end - range_start
 
     for step in 0..total_steps {
-        when i >= range_end || ParserState.block_terminated {
-            true -> { break }
-        }
+        when i >= range_end || ParserState.block_terminated { break }
 
-        let tok: String = tokens[i]
-        let id: String = token.tok_id_str(tok)
-        let val: String = token.tok_val(tok)
+        let tok = tokens[i]
+        let id = token.tok_id_str(tok)
+        let val = token.tok_val(tok)
 
         when id != "43" && val == "pub" {
-            true -> {
-                i = i + 1
-                continue
-            }
+            i = i + 1
+            continue
         }
 
         when id != "43" && val == "module" {
-            true -> {
-                i = i + 2
-                continue
-            }
+            i = i + 2
+            continue
         }
 
         when id != "43" && val == "use" {
-            true -> {
-                mut cur_u: I64 = i + 2
-                for k in cur_u..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "." {
-                        true -> { cur_u = k + 2 }
-                        _ -> { break }
-                    }
+            mut cur_u = i + 2
+            for k in cur_u..range_end {
+                when {
+                    token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "." -> { cur_u = k + 2 }
+                    _ -> { break }
                 }
-                i = cur_u
-                continue
             }
-        }
-
-        when id != "43" && (val == "allow" || val == "runtime") && i + 1 < range_end {
-            true -> {
-                when token.tok_id_str(tokens[i + 1]) != "43" && token.tok_val(tokens[i + 1]) == "{" {
-                    true -> {
-                        let close_a: I64 = find_matching_brace(tokens, i + 1, range_end)
-                        i = close_a + 1
-                        continue
-                    }
-                }
-                mut cur_a: I64 = i + 1
-                for k in cur_a..range_end {
-                    when is_stmt_boundary(tokens, k, range_end) {
-                        true -> { break }
-                    }
-                    cur_a = k + 1
-                }
-                i = cur_a
-                continue
-            }
-        }
-
-       when id != "43" && val == "target" && i + 1 < range_end && token.tok_id_str(tokens[i + 1]) == "43" {
-            true -> {
-                i = i + 2
-                continue
-            }
+            i = cur_u
+            continue
         }
 
         when id != "43" && val == "deny" && i + 1 < range_end {
-            true -> {
-                mut cur_d: I64 = i + 1
-                for k in cur_d..range_end {
-                    when is_stmt_boundary(tokens, k, range_end) {
-                        true -> { break }
-                    }
-                    cur_d = k + 1
-                }
-                i = cur_d
-                continue
+            mut cur_d = i + 1
+            for k in cur_d..range_end {
+                when is_stmt_boundary(tokens, k, range_end) { break }
+                cur_d = k + 1
             }
+            i = cur_d
+            continue
         }
 
         when id != "43" && val == "start" && i + 1 < range_end {
-            true -> {
-                let s_scan: I64 = i + 1
-                mut open_s: I64 = s_scan
-                for k in s_scan..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                        true -> {
-                            open_s = k
-                            break
-                        }
-                    }
-                }
-                let close_s: I64 = find_matching_brace(tokens, open_s, range_end)
-                let s_body_start: I64 = open_s + 1
-                let prev_ret: String = ParserState.current_ret_type
-                ParserState.current_ret_type = "i32"
-                parse_stmt_range(tokens, s_body_start, close_s, var_names, var_ptrs, var_types)
-                ParserState.current_ret_type = prev_ret
-                i = close_s + 1
-                continue
-            }
-        }
-
-        when id != "43" && val == "main" && i + 1 < range_end {
-            true -> {
-                when token.tok_val(tokens[i + 1]) == "=>" {
-                    true -> {
-                        let m_scan: I64 = i + 2
-                        mut open_m: I64 = m_scan
-                        for k in m_scan..range_end {
-                            when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                                true -> {
-                                    open_m = k
-                                    break
-                                }
-                            }
-                        }
-                        let close_m: I64 = find_matching_brace(tokens, open_m, range_end)
-                        let m_body_start: I64 = open_m + 1
-                        parse_stmt_range(tokens, m_body_start, close_m, var_names, var_ptrs, var_types)
-                        i = close_m + 1
-                        continue
-                    }
+            let s_scan = i + 1
+            mut open_s = s_scan
+            for k in s_scan..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_s = k
+                    break
                 }
             }
+            let close_s = find_matching_brace(tokens, open_s, range_end)
+            let s_body_start = open_s + 1
+            let prev_ret = ParserState.current_ret_type
+            ParserState.current_ret_type = "i32"
+            parse_stmt_range(tokens, s_body_start, close_s, var_names, var_ptrs, var_types)
+            ParserState.current_ret_type = prev_ret
+            i = close_s + 1
+            continue
         }
 
         when id != "43" && val == "break" {
-            true -> {
-                when ParserState.loop_end_lbl != "" {
-                    true -> {
-                        emit_ir(codegen_llvm.ll_br(ParserState.loop_end_lbl))
-                        ParserState.block_terminated = true
-                    }
-                }
-                i = i + 1
-                continue
+            when ParserState.loop_end_lbl != "" {
+                emit_ir(codegen_llvm.ll_br(ParserState.loop_end_lbl))
+                ParserState.block_terminated = true
             }
+            i = i + 1
+            continue
         }
 
         when id != "43" && val == "continue" {
-            true -> {
-                when ParserState.loop_step_lbl != "" {
-                    true -> {
-                        emit_ir(codegen_llvm.ll_br(ParserState.loop_step_lbl))
-                        ParserState.block_terminated = true
-                    }
-                }
-                i = i + 1
-                continue
+            when ParserState.loop_step_lbl != "" {
+                emit_ir(codegen_llvm.ll_br(ParserState.loop_step_lbl))
+                ParserState.block_terminated = true
             }
+            i = i + 1
+            continue
         }
 
+        // extern func (con soporte para parametros agrupados: calloc(count, size: I64))
         when id != "43" && val == "extern" && i + 2 < range_end {
-            true -> {
-                when token.tok_id_str(tokens[i + 1]) == "12" {
-                    true -> {
-                        let fn_name: String = token.tok_val(tokens[i + 2])
-                        mut params_ir: String = ""
-                        mut cur: I64 = i + 3
-                        when cur < range_end {
-                            true -> {
-                                when token.tok_val(tokens[cur]) == "(" {
-                                    true -> {
-                                        cur = cur + 1
-                                        mut p_count: I64 = 0
-                                        for k in cur..range_end {
-                                            let vk: String = token.tok_val(tokens[k])
-                                            when vk == ")" {
-                                                true -> {
-                                                    cur = k + 1
-                                                    break
-                                                }
-                                            }
-                                            when token.tok_id_str(tokens[k]) == "44" && k + 2 < range_end {
-                                                true -> {
-                                                    when token.tok_val(tokens[k + 1]) == ":" {
-                                                        true -> {
-                                                            let p_ll_ty: String = evon_type_to_ll(token.tok_val(tokens[k + 2]))
-                                                            when p_count > 0 {
-                                                                true -> { params_ir = params_ir + ", " }
-                                                            }
-                                                            params_ir = params_ir + p_ll_ty
-                                                            p_count = p_count + 1
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+            when token.tok_id_str(tokens[i + 1]) == "12" {
+                let fn_name = token.tok_val(tokens[i + 2])
+                mut params_ir = ""
+                mut cur = i + 3
+                when cur < range_end {
+                    when token.tok_val(tokens[cur]) == "(" {
+                        cur = cur + 1
+                        mut p_count = 0
+                        mut pending_names: List = []
+                        for k in cur..range_end {
+                            let vk = token.tok_val(tokens[k])
+                            when vk == ")" {
+                                cur = k + 1
+                                break
+                            }
+                            when token.tok_id_str(tokens[k]) == "44" && k + 1 < range_end {
+                                let next_v = token.tok_val(tokens[k + 1])
+                                when next_v == "," {
+                                    pending_names.push(vk)
+                                }
+                                when next_v == ":" && k + 2 < range_end {
+                                    let p_ll_ty = evon_type_to_ll(token.tok_val(tokens[k + 2]))
+                                    for pi_p in 0..pending_names.len() {
+                                        when p_count > 0 { params_ir = params_ir + ", " }
+                                        params_ir = params_ir + p_ll_ty
+                                        p_count = p_count + 1
                                     }
+                                    pending_names = []
+                                    when p_count > 0 { params_ir = params_ir + ", " }
+                                    params_ir = params_ir + p_ll_ty
+                                    p_count = p_count + 1
                                 }
                             }
                         }
-
-                        mut ret_ll_ty: String = "void"
-                        when cur + 1 < range_end {
-                            true -> {
-                                when token.tok_val(tokens[cur]) == "->" {
-                                    true -> {
-                                        ret_ll_ty = evon_type_to_ll(token.tok_val(tokens[cur + 1]))
-                                        cur = cur + 2
-                                    }
-                                }
-                            }
-                        }
-
-                        when lookup_table(ParserState.fn_sigs, fn_name, "") == "" {
-                            true -> {
-                                ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
-                                ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_extern_decl(ret_ll_ty, fn_name, params_ir)
-                            }
-                        }
-                        i = cur
-                        continue
                     }
                 }
+
+                mut ret_ll_ty = "void"
+                when cur + 1 < range_end {
+                    when token.tok_val(tokens[cur]) == "->" {
+                        ret_ll_ty = evon_type_to_ll(token.tok_val(tokens[cur + 1]))
+                        cur = cur + 2
+                    }
+                }
+
+                when lookup_table(ParserState.fn_sigs, fn_name, "") == "" {
+                    ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
+                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_extern_decl(ret_ll_ty, fn_name, params_ir)
+                }
+                i = cur
+                continue
             }
         }
 
         // Declaracion de struct: struct Nombre { campo: Tipo  mut otro: Tipo }
         when (id == "21" || (id != "43" && val == "struct")) && i + 2 < range_end {
-            true -> {
-                let st_name: String = token.tok_val(tokens[i + 1])
-                let open_scan: I64 = i + 2
-                mut open_st: I64 = open_scan
-                for k in open_scan..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                        true -> {
-                            open_st = k
-                            break
-                        }
-                    }
+            let st_name = token.tok_val(tokens[i + 1])
+            let open_scan = i + 2
+            mut open_st = open_scan
+            for k in open_scan..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_st = k
+                    break
                 }
-                let close_st: I64 = find_matching_brace(tokens, open_st, range_end)
-
-                mut fields_ir: String = ""
-                mut f_idx: I64 = 0
-                mut fi: I64 = open_st + 1
-                let f_steps: I64 = close_st - fi
-                for fs in 0..f_steps {
-                    when fi >= close_st { true -> { break } }
-                    let fid: String = token.tok_id_str(tokens[fi])
-                    when fid == "10" || fid == "11" {
-                        true -> {
-                            fi = fi + 1
-                            continue
-                        }
-                    }
-                    when fid == "44" && fi + 2 < close_st && token.tok_val(tokens[fi + 1]) == ":" {
-                        true -> {
-                            let fname: String = token.tok_val(tokens[fi])
-                            let ftype: String = evon_type_to_ll(token.tok_val(tokens[fi + 2]))
-                            when f_idx > 0 {
-                                true -> { fields_ir = fields_ir + ", " }
-                            }
-                            fields_ir = fields_ir + ftype
-                            ParserState.struct_field_idx = ParserState.struct_field_idx + "|" + st_name + "." + fname + ":" + f_idx + "|"
-                            ParserState.struct_field_ty = ParserState.struct_field_ty + "|" + st_name + "." + fname + ":" + ftype + "|"
-                            f_idx = f_idx + 1
-                            fi = fi + 3
-                            continue
-                        }
-                    }
-                    fi = fi + 1
-                }
-
-                ParserState.struct_defs = ParserState.struct_defs + "|" + st_name + ":1|"
-                ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_struct_def(st_name, fields_ir)
-                i = close_st + 1
-                continue
             }
+            let close_st = find_matching_brace(tokens, open_st, range_end)
+
+            mut fields_ir = ""
+            mut f_idx = 0
+            mut fi = open_st + 1
+            let f_steps = close_st - fi
+            for fs in 0..f_steps {
+                when fi >= close_st { break }
+                let fid = token.tok_id_str(tokens[fi])
+                when fid == "10" || fid == "11" {
+                    fi = fi + 1
+                    continue
+                }
+                when fid == "44" && fi + 2 < close_st {
+                    when token.tok_val(tokens[fi + 1]) == ":" {
+                        let fname = token.tok_val(tokens[fi])
+                        let ftype = evon_type_to_ll(token.tok_val(tokens[fi + 2]))
+                        when f_idx > 0 { fields_ir = fields_ir + ", " }
+                        fields_ir = fields_ir + ftype
+                        ParserState.struct_field_idx = ParserState.struct_field_idx + "|" + st_name + "." + fname + ":" + f_idx + "|"
+                        ParserState.struct_field_ty = ParserState.struct_field_ty + "|" + st_name + "." + fname + ":" + ftype + "|"
+                        f_idx = f_idx + 1
+                        fi = fi + 3
+                        continue
+                    }
+                }
+                fi = fi + 1
+            }
+
+            ParserState.struct_defs = ParserState.struct_defs + "|" + st_name + ":1|"
+            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_struct_def(st_name, fields_ir)
+            i = close_st + 1
+            continue
+        }
+
+        // Declaracion de rule: rule Nombre { deny <cond> / require <cond> }
+        when id != "43" && val == "rule" && i + 2 < range_end {
+            let r_name = token.tok_val(tokens[i + 1])
+            let open_scan = i + 2
+            mut open_r = open_scan
+            for k in open_scan..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_r = k
+                    break
+                }
+            }
+            let close_r = find_matching_brace(tokens, open_r, range_end)
+
+            ParserState.rules_list = ParserState.rules_list + r_name + "|"
+            ParserState.in_func = true
+            ParserState.current_ret_type = "void"
+            ParserState.block_terminated = false
+            emit_ir(codegen_llvm.ll_func_open_typed("void", "__rule_" + r_name, ""))
+
+            mut ri = open_r + 1
+            let r_steps = close_r - ri
+            for rs in 0..r_steps {
+                when ri >= close_r { break }
+                let rv = token.tok_val(tokens[ri])
+                when rv == "deny" || rv == "require" {
+                    let c_start = ri + 1
+                    let c_end = scan_expr_end(tokens, c_start, close_r)
+                    let c_ev = parse_eval_expr(tokens, c_start, c_end, var_names, var_ptrs, var_types)
+                    let c_reg = token.tok_val(c_ev)
+
+                    let fail_lbl = next_label("rule.fail")
+                    let ok_lbl = next_label("rule.ok")
+
+                    when {
+                        rv == "deny" -> { emit_ir(codegen_llvm.ll_br_cond(c_reg, fail_lbl, ok_lbl)) }
+                        _ -> { emit_ir(codegen_llvm.ll_br_cond(c_reg, ok_lbl, fail_lbl)) }
+                    }
+
+                    emit_ir(codegen_llvm.ll_label(fail_lbl))
+                    ParserState.str_counter = ParserState.str_counter + 1
+                    let msg_sym = "@.str." + ParserState.str_counter
+                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, "[RULE VIOLATION] " + r_name)
+                    emit_ir(codegen_llvm.ll_rule_fail(msg_sym))
+
+                    emit_ir(codegen_llvm.ll_label(ok_lbl))
+                    ri = c_end
+                    continue
+                }
+                ri = ri + 1
+            }
+
+            emit_ir(codegen_llvm.ll_func_close_typed("void"))
+            ParserState.in_func = false
+            ParserState.current_ret_type = "i64"
+            ParserState.block_terminated = false
+
+            i = close_r + 1
+            continue
         }
 
         when id != "43" && val == "state" && i + 2 < range_end {
-            true -> {
-                let st_name: String = token.tok_val(tokens[i + 1])
-                let open_scan: I64 = i + 2
-                mut open_st: I64 = open_scan
-                for k in open_scan..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                        true -> {
-                            open_st = k
-                            break
-                        }
-                    }
+            let st_name = token.tok_val(tokens[i + 1])
+            let open_scan = i + 2
+            mut open_st = open_scan
+            for k in open_scan..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_st = k
+                    break
                 }
-                let close_st: I64 = find_matching_brace(tokens, open_st, range_end)
-
-                mut fi: I64 = open_st + 1
-                let f_steps: I64 = close_st - fi
-                for fs in 0..f_steps {
-                    when fi >= close_st { true -> { break } }
-                    let fid: String = token.tok_id_str(tokens[fi])
-                    when (fid == "10" || fid == "11") && fi + 5 < close_st {
-                        true -> {
-                            let fname: String = token.tok_val(tokens[fi + 1])
-                            let ftype: String = evon_type_to_ll(token.tok_val(tokens[fi + 3]))
-                            ParserState.state_fields = ParserState.state_fields + "|" + st_name + "." + fname + ":" + ftype + "|"
-                            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_state_global(st_name, fname, ftype)
-
-                            let f_expr_start: I64 = fi + 5
-                            mut f_end: I64 = f_expr_start
-                            for fj in f_expr_start..close_st {
-                                let fidj: String = token.tok_id_str(tokens[fj])
-                                when fidj == "10" || fidj == "11" { true -> { break } }
-                                f_end = fj + 1
-                            }
-
-                            let prev_in_fn: Bool = ParserState.in_func
-                            ParserState.in_func = false
-                            let fv: String = parse_eval_expr(tokens, f_expr_start, f_end, var_names, var_ptrs, var_types)
-                            let fval: String = token.tok_val(fv)
-                            emit_ir(codegen_llvm.ll_state_store(st_name, fname, ftype, fval))
-                            ParserState.in_func = prev_in_fn
-
-                            fi = f_end
-                            continue
-                        }
-                    }
-                    fi = fi + 1
-                }
-
-                i = close_st + 1
-                continue
             }
+            let close_st = find_matching_brace(tokens, open_st, range_end)
+
+            mut fi = open_st + 1
+            let f_steps = close_st - fi
+            for fs in 0..f_steps {
+                when fi >= close_st { break }
+                let fid = token.tok_id_str(tokens[fi])
+                when (fid == "10" || fid == "11") && fi + 5 < close_st {
+                    let fname = token.tok_val(tokens[fi + 1])
+                    let ftype = evon_type_to_ll(token.tok_val(tokens[fi + 3]))
+                    ParserState.state_fields = ParserState.state_fields + "|" + st_name + "." + fname + ":" + ftype + "|"
+                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_state_global(st_name, fname, ftype)
+
+                    let f_expr_start = fi + 5
+                    mut f_end = f_expr_start
+                    for fj in f_expr_start..close_st {
+                        let fidj = token.tok_id_str(tokens[fj])
+                        when fidj == "10" || fidj == "11" { break }
+                        f_end = fj + 1
+                    }
+
+                    let prev_in_fn = ParserState.in_func
+                    ParserState.in_func = false
+                    let fv = parse_eval_expr(tokens, f_expr_start, f_end, var_names, var_ptrs, var_types)
+                    let fval = token.tok_val(fv)
+                    emit_ir(codegen_llvm.ll_state_store(st_name, fname, ftype, fval))
+                    ParserState.in_func = prev_in_fn
+
+                    fi = f_end
+                    continue
+                }
+                fi = fi + 1
+            }
+
+            i = close_st + 1
+            continue
         }
 
         when id == "12" || (id != "43" && val == "action") {
-            true -> {
-                let fn_name: String = token.tok_val(tokens[i + 1])
-                mut p_names: List = []
-                mut p_ptrs: List = []
-                mut p_types: List = []
-                mut pending_names: List = []
-                mut params_ir: String = ""
+            let fn_name = token.tok_val(tokens[i + 1])
+            mut p_names: List = []
+            mut p_ptrs: List = []
+            mut p_types: List = []
+            mut pending_names: List = []
+            mut params_ir = ""
 
-                mut cur: I64 = i + 2
-                when cur < range_end {
-                    true -> {
-                        when token.tok_val(tokens[cur]) == "(" {
-                            true -> {
-                                cur = cur + 1
-                                mut p_count: I64 = 0
-                                for k in cur..range_end {
-                                    let vk: String = token.tok_val(tokens[k])
-                                    when vk == ")" {
-                                        true -> {
-                                            cur = k + 1
-                                            break
-                                        }
-                                    }
-                                    when token.tok_id_str(tokens[k]) == "44" && k + 1 < range_end {
-                                        true -> {
-                                            let next_v: String = token.tok_val(tokens[k + 1])
-                                            when next_v == "," {
-                                                true -> {
-                                                    pending_names.push(vk)
-                                                }
-                                            }
-                                            when next_v == ":" && k + 2 < range_end {
-                                                true -> {
-                                                    let p_ll_ty: String = evon_type_to_ll(token.tok_val(tokens[k + 2]))
-                                                    for pi_p in 0..pending_names.len() {
-                                                        let pn: String = pending_names[pi_p]
-                                                        when p_count > 0 {
-                                                            true -> { params_ir = params_ir + ", " }
-                                                        }
-                                                        params_ir = params_ir + p_ll_ty + " %arg." + pn
-                                                        p_names.push(pn)
-                                                        p_types.push(p_ll_ty)
-                                                        p_count = p_count + 1
-                                                    }
-                                                    pending_names = []
-                                                    when p_count > 0 {
-                                                        true -> { params_ir = params_ir + ", " }
-                                                    }
-                                                    params_ir = params_ir + p_ll_ty + " %arg." + vk
-                                                    p_names.push(vk)
-                                                    p_types.push(p_ll_ty)
-                                                    p_count = p_count + 1
-                                                }
-                                            }
-                                        }
-                                    }
+            mut cur = i + 2
+            when cur < range_end {
+                when token.tok_val(tokens[cur]) == "(" {
+                    cur = cur + 1
+                    mut p_count = 0
+                    for k in cur..range_end {
+                        let vk = token.tok_val(tokens[k])
+                        when vk == ")" {
+                            cur = k + 1
+                            break
+                        }
+                        when token.tok_id_str(tokens[k]) == "44" && k + 1 < range_end {
+                            let next_v = token.tok_val(tokens[k + 1])
+                            when next_v == "," {
+                                pending_names.push(vk)
+                            }
+                            when next_v == ":" && k + 2 < range_end {
+                                let p_ll_ty = evon_type_to_ll(token.tok_val(tokens[k + 2]))
+                                for pi_p in 0..pending_names.len() {
+                                    let pn = pending_names[pi_p]
+                                    when p_count > 0 { params_ir = params_ir + ", " }
+                                    params_ir = params_ir + p_ll_ty + " %arg." + pn
+                                    p_names.push(pn)
+                                    p_types.push(p_ll_ty)
+                                    p_count = p_count + 1
                                 }
+                                pending_names = []
+                                when p_count > 0 { params_ir = params_ir + ", " }
+                                params_ir = params_ir + p_ll_ty + " %arg." + vk
+                                p_names.push(vk)
+                                p_types.push(p_ll_ty)
+                                p_count = p_count + 1
                             }
                         }
                     }
                 }
+            }
 
-                mut ret_ll_ty: String = "void"
-                mut open_b: I64 = cur
-                mut is_arrow_fn: Bool = false
-                mut arrow_fn_pos: I64 = cur
-                for k in cur..range_end {
-                    when token.tok_id_str(tokens[k]) == "43" {
-                        true -> { continue }
-                    }
-                    let vk: String = token.tok_val(tokens[k])
-                    when vk == "->" && k + 1 < range_end {
-                        true -> {
-                            ret_ll_ty = evon_type_to_ll(token.tok_val(tokens[k + 1]))
-                        }
-                    }
-                    when vk == "=>" {
-                        true -> {
-                            is_arrow_fn = true
-                            arrow_fn_pos = k
-                            break
-                        }
-                    }
-                    when vk == "{" {
-                        true -> {
-                            open_b = k
-                            break
-                        }
-                    }
+            mut ret_ll_ty = "void"
+            mut open_b = cur
+            mut is_arrow_fn = false
+            mut arrow_fn_pos = cur
+            for k in cur..range_end {
+                when token.tok_id_str(tokens[k]) == "43" { continue }
+                let vk = token.tok_val(tokens[k])
+                when vk == "->" && k + 1 < range_end {
+                    ret_ll_ty = evon_type_to_ll(token.tok_val(tokens[k + 1]))
                 }
-
-                ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
-                ParserState.in_func = true
-                ParserState.current_ret_type = ret_ll_ty
-                ParserState.block_terminated = false
-                emit_ir(codegen_llvm.ll_func_open_typed(ret_ll_ty, fn_name, params_ir))
-
-                for pi in 0..p_names.len() {
-                    let pname: String = p_names[pi]
-                    let pty: String = p_types[pi]
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let ptr_reg: String = "%p_" + pname + "_" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_alloca(pty, ptr_reg, "%arg." + pname))
-                    p_ptrs.push(ptr_reg)
+                when vk == "=>" {
+                    is_arrow_fn = true
+                    arrow_fn_pos = k
+                    break
                 }
-
-                when is_arrow_fn {
-                    true -> {
-                        let expr_start: I64 = arrow_fn_pos + 1
-                        let expr_end: I64 = scan_expr_end(tokens, expr_start, range_end)
-                        let ev: String = parse_eval_expr(tokens, expr_start, expr_end, p_names, p_ptrs, p_types)
-                        let expr_val: String = token.tok_val(ev)
-                        emit_ir(codegen_llvm.ll_ret_typed(ret_ll_ty, expr_val))
-                        emit_ir("}\n")
-                        ParserState.in_func = false
-                        ParserState.current_ret_type = "i64"
-                        ParserState.block_terminated = false
-                        i = expr_end
-                        continue
-                    }
+                when vk == "{" {
+                    open_b = k
+                    break
                 }
+            }
 
-                let body_start: I64 = open_b + 1
-                let body_end: I64 = find_matching_brace(tokens, open_b, range_end)
-                parse_stmt_range(tokens, body_start, body_end, p_names, p_ptrs, p_types)
-                when !ParserState.block_terminated {
-                    true -> { emit_ir(codegen_llvm.ll_func_close_typed(ret_ll_ty)) }
-                    _ -> { emit_ir("}\n") }
-                }
+            ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
+            ParserState.in_func = true
+            ParserState.current_ret_type = ret_ll_ty
+            ParserState.block_terminated = false
+            emit_ir(codegen_llvm.ll_func_open_typed(ret_ll_ty, fn_name, params_ir))
+
+            for pi in 0..p_names.len() {
+                let pname = p_names[pi]
+                let pty = p_types[pi]
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let ptr_reg = "%p_" + pname + "_" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_alloca(pty, ptr_reg, "%arg." + pname))
+                p_ptrs.push(ptr_reg)
+            }
+
+            when is_arrow_fn {
+                let expr_start = arrow_fn_pos + 1
+                let expr_end = scan_expr_end(tokens, expr_start, range_end)
+                let ev = parse_eval_expr(tokens, expr_start, expr_end, p_names, p_ptrs, p_types)
+                let expr_val = token.tok_val(ev)
+                emit_ir(codegen_llvm.ll_ret_typed(ret_ll_ty, expr_val))
+                emit_ir("}\n")
                 ParserState.in_func = false
                 ParserState.current_ret_type = "i64"
                 ParserState.block_terminated = false
-
-                i = body_end + 1
+                i = expr_end
                 continue
             }
+
+            let body_start = open_b + 1
+            let body_end = find_matching_brace(tokens, open_b, range_end)
+            parse_stmt_range(tokens, body_start, body_end, p_names, p_ptrs, p_types)
+            when {
+                !ParserState.block_terminated -> { emit_ir(codegen_llvm.ll_func_close_typed(ret_ll_ty)) }
+                _ -> { emit_ir("}\n") }
+            }
+            ParserState.in_func = false
+            ParserState.current_ret_type = "i64"
+            ParserState.block_terminated = false
+
+            i = body_end + 1
+            continue
         }
 
         when id == "32" {
-            true -> {
-                let hdr_start: I64 = i + 1
-                mut open_for: I64 = hdr_start
-                for k in hdr_start..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                        true -> {
-                            open_for = k
-                            break
-                        }
-                    }
+            let hdr_start = i + 1
+            mut open_for = hdr_start
+            for k in hdr_start..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_for = k
+                    break
                 }
-                let close_for: I64 = find_matching_brace(tokens, open_for, range_end)
-                let for_body_start: I64 = open_for + 1
+            }
+            let close_for = find_matching_brace(tokens, open_for, range_end)
+            let for_body_start = open_for + 1
 
-                when hdr_start == open_for {
-                    true -> {
-                        let body_lbl: String = next_label("for.body")
-                        let end_lbl: String = next_label("for.end")
+            when hdr_start == open_for {
+                let body_lbl = next_label("for.body")
+                let end_lbl = next_label("for.end")
 
-                        emit_ir(codegen_llvm.ll_br(body_lbl))
-                        emit_ir(codegen_llvm.ll_label(body_lbl))
+                emit_ir(codegen_llvm.ll_br(body_lbl))
+                emit_ir(codegen_llvm.ll_label(body_lbl))
 
-                        let prev_step_lbl: String = ParserState.loop_step_lbl
-                        let prev_end_lbl: String = ParserState.loop_end_lbl
-                        ParserState.loop_step_lbl = body_lbl
-                        ParserState.loop_end_lbl = end_lbl
+                let prev_step_lbl = ParserState.loop_step_lbl
+                let prev_end_lbl = ParserState.loop_end_lbl
+                ParserState.loop_step_lbl = body_lbl
+                ParserState.loop_end_lbl = end_lbl
 
-                        ParserState.block_terminated = false
-                        parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types)
-                        when !ParserState.block_terminated {
-                            true -> { emit_ir(codegen_llvm.ll_br(body_lbl)) }
-                        }
-
-                        ParserState.loop_step_lbl = prev_step_lbl
-                        ParserState.loop_end_lbl = prev_end_lbl
-
-                        emit_ir(codegen_llvm.ll_label(end_lbl))
-                        ParserState.block_terminated = false
-
-                        i = close_for + 1
-                        continue
-                    }
+                ParserState.block_terminated = false
+                parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types)
+                when !ParserState.block_terminated {
+                    emit_ir(codegen_llvm.ll_br(body_lbl))
                 }
 
-                mut in_pos: I64 = -1
-                for k in hdr_start..open_for {
-                    when token.tok_id_str(tokens[k]) == "33" {
-                        true -> {
-                            in_pos = k
-                            break
-                        }
-                    }
+                ParserState.loop_step_lbl = prev_step_lbl
+                ParserState.loop_end_lbl = prev_end_lbl
+
+                emit_ir(codegen_llvm.ll_label(end_lbl))
+                ParserState.block_terminated = false
+
+                i = close_for + 1
+                continue
+            }
+
+            mut in_pos = -1
+            for k in hdr_start..open_for {
+                when token.tok_id_str(tokens[k]) == "33" {
+                    in_pos = k
+                    break
+                }
+            }
+
+            when in_pos == -1 {
+                let cond_lbl = next_label("for.cond")
+                let body_lbl = next_label("for.body")
+                let end_lbl = next_label("for.end")
+
+                emit_ir(codegen_llvm.ll_br(cond_lbl))
+                emit_ir(codegen_llvm.ll_label(cond_lbl))
+
+                let cond_ev = parse_eval_expr(tokens, hdr_start, open_for, var_names, var_ptrs, var_types)
+                let cond_reg = token.tok_val(cond_ev)
+                emit_ir(codegen_llvm.ll_br_cond(cond_reg, body_lbl, end_lbl))
+
+                emit_ir(codegen_llvm.ll_label(body_lbl))
+
+                let prev_step_lbl = ParserState.loop_step_lbl
+                let prev_end_lbl = ParserState.loop_end_lbl
+                ParserState.loop_step_lbl = cond_lbl
+                ParserState.loop_end_lbl = end_lbl
+
+                ParserState.block_terminated = false
+                parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types)
+                when !ParserState.block_terminated {
+                    emit_ir(codegen_llvm.ll_br(cond_lbl))
                 }
 
-                when in_pos == -1 {
-                    true -> {
-                        let cond_lbl: String = next_label("for.cond")
-                        let body_lbl: String = next_label("for.body")
-                        let end_lbl: String = next_label("for.end")
+                ParserState.loop_step_lbl = prev_step_lbl
+                ParserState.loop_end_lbl = prev_end_lbl
 
-                        emit_ir(codegen_llvm.ll_br(cond_lbl))
-                        emit_ir(codegen_llvm.ll_label(cond_lbl))
+                emit_ir(codegen_llvm.ll_label(end_lbl))
+                ParserState.block_terminated = false
 
-                        let cond_ev: String = parse_eval_expr(tokens, hdr_start, open_for, var_names, var_ptrs, var_types)
-                        let cond_reg: String = token.tok_val(cond_ev)
-                        emit_ir(codegen_llvm.ll_br_cond(cond_reg, body_lbl, end_lbl))
+                i = close_for + 1
+                continue
+            }
 
-                        emit_ir(codegen_llvm.ll_label(body_lbl))
-
-                        let prev_step_lbl: String = ParserState.loop_step_lbl
-                        let prev_end_lbl: String = ParserState.loop_end_lbl
-                        ParserState.loop_step_lbl = cond_lbl
-                        ParserState.loop_end_lbl = end_lbl
-
-                        ParserState.block_terminated = false
-                        parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types)
-                        when !ParserState.block_terminated {
-                            true -> { emit_ir(codegen_llvm.ll_br(cond_lbl)) }
-                        }
-
-                        ParserState.loop_step_lbl = prev_step_lbl
-                        ParserState.loop_end_lbl = prev_end_lbl
-
-                        emit_ir(codegen_llvm.ll_label(end_lbl))
-                        ParserState.block_terminated = false
-
-                        i = close_for + 1
-                        continue
-                    }
+            let rhs_start = in_pos + 1
+            mut range_op_pos = -1
+            mut is_inclusive = false
+            for k in rhs_start..open_for {
+                when token.tok_id_str(tokens[k]) == "43" { continue }
+                let vk = token.tok_val(tokens[k])
+                when vk == ".." {
+                    range_op_pos = k
+                    is_inclusive = false
+                    break
                 }
-
-                let rhs_start: I64 = in_pos + 1
-                mut range_op_pos: I64 = -1
-                mut is_inclusive: Bool = false
-                for k in rhs_start..open_for {
-                    when token.tok_id_str(tokens[k]) == "43" {
-                        true -> { continue }
-                    }
-                    let vk: String = token.tok_val(tokens[k])
-                    when vk == ".." {
-                        true -> {
-                            range_op_pos = k
-                            is_inclusive = false
-                            break
-                        }
-                    }
-                    when vk == "..=" {
-                        true -> {
-                            range_op_pos = k
-                            is_inclusive = true
-                            break
-                        }
-                    }
+                when vk == "..=" {
+                    range_op_pos = k
+                    is_inclusive = true
+                    break
                 }
+            }
 
-                when range_op_pos > in_pos {
-                    true -> {
-                        let iter_name: String = token.tok_val(tokens[hdr_start])
-                        let end_expr_pos: I64 = range_op_pos + 1
+            when range_op_pos > in_pos {
+                let iter_name = token.tok_val(tokens[hdr_start])
+                let end_expr_pos = range_op_pos + 1
 
-                        let start_ev: String = parse_eval_expr(tokens, rhs_start, range_op_pos, var_names, var_ptrs, var_types)
-                        let start_val: String = token.tok_val(start_ev)
-                        let end_ev: String = parse_eval_expr(tokens, end_expr_pos, open_for, var_names, var_ptrs, var_types)
-                        let end_val: String = token.tok_val(end_ev)
-
-                        ParserState.reg_counter = ParserState.reg_counter + 1
-                        let iter_ptr: String = "%p_" + iter_name + "_" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_alloca("i64", iter_ptr, start_val))
-
-                        let cond_lbl: String = next_label("for.cond")
-                        let body_lbl: String = next_label("for.body")
-                        let step_lbl: String = next_label("for.step")
-                        let end_lbl: String = next_label("for.end")
-
-                        emit_ir(codegen_llvm.ll_br(cond_lbl))
-                        emit_ir(codegen_llvm.ll_label(cond_lbl))
-
-                        ParserState.reg_counter = ParserState.reg_counter + 1
-                        let cur_reg: String = "%r" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_load("i64", cur_reg, iter_ptr))
-
-                        ParserState.reg_counter = ParserState.reg_counter + 1
-                        let cmp_reg: String = "%r" + ParserState.reg_counter
-                        mut cmp_op: String = "<"
-                        when is_inclusive {
-                            true -> { cmp_op = "<=" }
-                        }
-                        emit_ir(codegen_llvm.ll_cmp_i64(cmp_reg, cmp_op, cur_reg, end_val))
-                        emit_ir(codegen_llvm.ll_br_cond(cmp_reg, body_lbl, end_lbl))
-
-                        emit_ir(codegen_llvm.ll_label(body_lbl))
-
-                        mut loop_names: List = []
-                        mut loop_ptrs: List = []
-                        mut loop_types: List = []
-                        for vi in 0..var_names.len() {
-                            loop_names.push(var_names[vi])
-                            loop_ptrs.push(var_ptrs[vi])
-                            loop_types.push(var_types[vi])
-                        }
-                        loop_names.push(iter_name)
-                        loop_ptrs.push(iter_ptr)
-                        loop_types.push("i64")
-
-                        let prev_step_lbl: String = ParserState.loop_step_lbl
-                        let prev_end_lbl: String = ParserState.loop_end_lbl
-                        ParserState.loop_step_lbl = step_lbl
-                        ParserState.loop_end_lbl = end_lbl
-
-                        ParserState.block_terminated = false
-                        parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types)
-                        when !ParserState.block_terminated {
-                            true -> { emit_ir(codegen_llvm.ll_br(step_lbl)) }
-                        }
-
-                        ParserState.loop_step_lbl = prev_step_lbl
-                        ParserState.loop_end_lbl = prev_end_lbl
-
-                        emit_ir(codegen_llvm.ll_label(step_lbl))
-                        ParserState.reg_counter = ParserState.reg_counter + 1
-                        let cur2_reg: String = "%r" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_load("i64", cur2_reg, iter_ptr))
-                        ParserState.reg_counter = ParserState.reg_counter + 1
-                        let next_reg: String = "%r" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_binop_i64(next_reg, "+", cur2_reg, "1"))
-                        emit_ir(codegen_llvm.ll_store("i64", iter_ptr, next_reg))
-                        emit_ir(codegen_llvm.ll_br(cond_lbl))
-
-                        emit_ir(codegen_llvm.ll_label(end_lbl))
-                        ParserState.block_terminated = false
-
-                        i = close_for + 1
-                        continue
-                    }
-                }
-
-                mut idx_name: String = ""
-                mut val_name: String = token.tok_val(tokens[hdr_start])
-                when in_pos - hdr_start >= 3 && token.tok_val(tokens[hdr_start + 1]) == "," {
-                    true -> {
-                        idx_name = token.tok_val(tokens[hdr_start])
-                        val_name = token.tok_val(tokens[hdr_start + 2])
-                    }
-                }
-
-                let iter_ev: String = parse_eval_expr(tokens, rhs_start, open_for, var_names, var_ptrs, var_types)
-                let iter_ty: String = token.tok_id_str(iter_ev)
-                let iter_val: String = token.tok_val(iter_ev)
+                let start_ev = parse_eval_expr(tokens, rhs_start, range_op_pos, var_names, var_ptrs, var_types)
+                let start_val = token.tok_val(start_ev)
+                let end_ev = parse_eval_expr(tokens, end_expr_pos, open_for, var_names, var_ptrs, var_types)
+                let end_val = token.tok_val(end_ev)
 
                 ParserState.reg_counter = ParserState.reg_counter + 1
-                let len_reg: String = "%r" + ParserState.reg_counter
-                when iter_ty == "%evon.list" {
-                    true -> { emit_ir(codegen_llvm.ll_list_len(len_reg, iter_val)) }
-                    _ -> { emit_ir(codegen_llvm.ll_strlen(len_reg, iter_val)) }
-                }
+                let iter_ptr = "%p_" + iter_name + "_" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_alloca("i64", iter_ptr, start_val))
 
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                let idx_ptr: String = "%p_foridx_" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_alloca("i64", idx_ptr, "0"))
-
-                let cond_lbl: String = next_label("for.cond")
-                let body_lbl: String = next_label("for.body")
-                let step_lbl: String = next_label("for.step")
-                let end_lbl: String = next_label("for.end")
+                let cond_lbl = next_label("for.cond")
+                let body_lbl = next_label("for.body")
+                let step_lbl = next_label("for.step")
+                let end_lbl = next_label("for.end")
 
                 emit_ir(codegen_llvm.ll_br(cond_lbl))
                 emit_ir(codegen_llvm.ll_label(cond_lbl))
 
                 ParserState.reg_counter = ParserState.reg_counter + 1
-                let cur_reg: String = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_load("i64", cur_reg, idx_ptr))
+                let cur_reg = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_load("i64", cur_reg, iter_ptr))
 
                 ParserState.reg_counter = ParserState.reg_counter + 1
-                let cmp_reg: String = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_cmp_i64(cmp_reg, "<", cur_reg, len_reg))
+                let cmp_reg = "%r" + ParserState.reg_counter
+                mut cmp_op = "<"
+                when is_inclusive { cmp_op = "<=" }
+                emit_ir(codegen_llvm.ll_cmp_i64(cmp_reg, cmp_op, cur_reg, end_val))
                 emit_ir(codegen_llvm.ll_br_cond(cmp_reg, body_lbl, end_lbl))
 
                 emit_ir(codegen_llvm.ll_label(body_lbl))
-
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                let elem_idx_reg: String = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_load("i64", elem_idx_reg, idx_ptr))
-
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                let elem_reg: String = "%r" + ParserState.reg_counter
-                when iter_ty == "%evon.list" {
-                    true -> {
-                        let pfx: String = "%fli" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_list_index_ptr(elem_reg, iter_val, elem_idx_reg, pfx))
-                    }
-                    _ -> {
-                        let pfx: String = "%fsi" + ParserState.reg_counter
-                        emit_ir(codegen_llvm.ll_str_index(elem_reg, iter_val, elem_idx_reg, pfx))
-                    }
-                }
-
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                let val_ptr: String = "%p_" + val_name + "_" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_alloca("ptr", val_ptr, elem_reg))
 
                 mut loop_names: List = []
                 mut loop_ptrs: List = []
@@ -1515,26 +1244,19 @@ action parse_stmt_range(tokens: List, range_start: I64, range_end: I64, init_nam
                     loop_ptrs.push(var_ptrs[vi])
                     loop_types.push(var_types[vi])
                 }
-                when idx_name != "" {
-                    true -> {
-                        loop_names.push(idx_name)
-                        loop_ptrs.push(idx_ptr)
-                        loop_types.push("i64")
-                    }
-                }
-                loop_names.push(val_name)
-                loop_ptrs.push(val_ptr)
-                loop_types.push("ptr")
+                loop_names.push(iter_name)
+                loop_ptrs.push(iter_ptr)
+                loop_types.push("i64")
 
-                let prev_step_lbl: String = ParserState.loop_step_lbl
-                let prev_end_lbl: String = ParserState.loop_end_lbl
+                let prev_step_lbl = ParserState.loop_step_lbl
+                let prev_end_lbl = ParserState.loop_end_lbl
                 ParserState.loop_step_lbl = step_lbl
                 ParserState.loop_end_lbl = end_lbl
 
                 ParserState.block_terminated = false
                 parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types)
                 when !ParserState.block_terminated {
-                    true -> { emit_ir(codegen_llvm.ll_br(step_lbl)) }
+                    emit_ir(codegen_llvm.ll_br(step_lbl))
                 }
 
                 ParserState.loop_step_lbl = prev_step_lbl
@@ -1542,12 +1264,12 @@ action parse_stmt_range(tokens: List, range_start: I64, range_end: I64, init_nam
 
                 emit_ir(codegen_llvm.ll_label(step_lbl))
                 ParserState.reg_counter = ParserState.reg_counter + 1
-                let cur2_reg: String = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_load("i64", cur2_reg, idx_ptr))
+                let cur2_reg = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_load("i64", cur2_reg, iter_ptr))
                 ParserState.reg_counter = ParserState.reg_counter + 1
-                let next_reg: String = "%r" + ParserState.reg_counter
+                let next_reg = "%r" + ParserState.reg_counter
                 emit_ir(codegen_llvm.ll_binop_i64(next_reg, "+", cur2_reg, "1"))
-                emit_ir(codegen_llvm.ll_store("i64", idx_ptr, next_reg))
+                emit_ir(codegen_llvm.ll_store("i64", iter_ptr, next_reg))
                 emit_ir(codegen_llvm.ll_br(cond_lbl))
 
                 emit_ir(codegen_llvm.ll_label(end_lbl))
@@ -1556,466 +1278,515 @@ action parse_stmt_range(tokens: List, range_start: I64, range_end: I64, init_nam
                 i = close_for + 1
                 continue
             }
+
+            mut idx_name = ""
+            mut val_name = token.tok_val(tokens[hdr_start])
+            when in_pos - hdr_start >= 3 {
+                when token.tok_val(tokens[hdr_start + 1]) == "," {
+                    idx_name = token.tok_val(tokens[hdr_start])
+                    val_name = token.tok_val(tokens[hdr_start + 2])
+                }
+            }
+
+            let iter_ev = parse_eval_expr(tokens, rhs_start, open_for, var_names, var_ptrs, var_types)
+            let iter_ty = token.tok_id_str(iter_ev)
+            let iter_val = token.tok_val(iter_ev)
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let len_reg = "%r" + ParserState.reg_counter
+            when {
+                iter_ty == "%evon.list" -> { emit_ir(codegen_llvm.ll_list_len(len_reg, iter_val)) }
+                _ -> { emit_ir(codegen_llvm.ll_strlen(len_reg, iter_val)) }
+            }
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let idx_ptr = "%p_foridx_" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_alloca("i64", idx_ptr, "0"))
+
+            let cond_lbl = next_label("for.cond")
+            let body_lbl = next_label("for.body")
+            let step_lbl = next_label("for.step")
+            let end_lbl = next_label("for.end")
+
+            emit_ir(codegen_llvm.ll_br(cond_lbl))
+            emit_ir(codegen_llvm.ll_label(cond_lbl))
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let cur_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_load("i64", cur_reg, idx_ptr))
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let cmp_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_cmp_i64(cmp_reg, "<", cur_reg, len_reg))
+            emit_ir(codegen_llvm.ll_br_cond(cmp_reg, body_lbl, end_lbl))
+
+            emit_ir(codegen_llvm.ll_label(body_lbl))
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let elem_idx_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_load("i64", elem_idx_reg, idx_ptr))
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let elem_reg = "%r" + ParserState.reg_counter
+            when {
+                iter_ty == "%evon.list" -> {
+                    let pfx = "%fli" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_list_index_ptr(elem_reg, iter_val, elem_idx_reg, pfx))
+                }
+                _ -> {
+                    let pfx = "%fsi" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_str_index(elem_reg, iter_val, elem_idx_reg, pfx))
+                }
+            }
+
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let val_ptr = "%p_" + val_name + "_" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_alloca("ptr", val_ptr, elem_reg))
+
+            mut loop_names: List = []
+            mut loop_ptrs: List = []
+            mut loop_types: List = []
+            for vi in 0..var_names.len() {
+                loop_names.push(var_names[vi])
+                loop_ptrs.push(var_ptrs[vi])
+                loop_types.push(var_types[vi])
+            }
+            when idx_name != "" {
+                loop_names.push(idx_name)
+                loop_ptrs.push(idx_ptr)
+                loop_types.push("i64")
+            }
+            loop_names.push(val_name)
+            loop_ptrs.push(val_ptr)
+            loop_types.push("ptr")
+
+            let prev_step_lbl = ParserState.loop_step_lbl
+            let prev_end_lbl = ParserState.loop_end_lbl
+            ParserState.loop_step_lbl = step_lbl
+            ParserState.loop_end_lbl = end_lbl
+
+            ParserState.block_terminated = false
+            parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types)
+            when !ParserState.block_terminated {
+                emit_ir(codegen_llvm.ll_br(step_lbl))
+            }
+
+            ParserState.loop_step_lbl = prev_step_lbl
+            ParserState.loop_end_lbl = prev_end_lbl
+
+            emit_ir(codegen_llvm.ll_label(step_lbl))
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let cur2_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_load("i64", cur2_reg, idx_ptr))
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let next_reg = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_binop_i64(next_reg, "+", cur2_reg, "1"))
+            emit_ir(codegen_llvm.ll_store("i64", idx_ptr, next_reg))
+            emit_ir(codegen_llvm.ll_br(cond_lbl))
+
+            emit_ir(codegen_llvm.ll_label(end_lbl))
+            ParserState.block_terminated = false
+
+            i = close_for + 1
+            continue
         }
 
         when id == "30" {
-            true -> {
-                let when_scan: I64 = i + 1
-                mut open_when: I64 = when_scan
-                for k in when_scan..range_end {
-                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                        true -> {
-                            open_when = k
-                            break
-                        }
-                    }
+            let when_scan = i + 1
+            mut open_when = when_scan
+            for k in when_scan..range_end {
+                when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                    open_when = k
+                    break
                 }
-                let close_when: I64 = find_matching_brace(tokens, open_when, range_end)
-                let end_lbl: String = next_label("when.end")
+            }
+            let close_when = find_matching_brace(tokens, open_when, range_end)
+            let end_lbl = next_label("when.end")
 
-                mut has_hdr: Bool = false
-                mut hdr_reg: String = ""
-                when open_when > when_scan {
-                    true -> {
-                        has_hdr = true
-                        let hdr_ev: String = parse_eval_expr(tokens, when_scan, open_when, var_names, var_ptrs, var_types)
-                        hdr_reg = token.tok_val(hdr_ev)
-                    }
-                }
+            mut has_hdr = false
+            mut hdr_reg = ""
+            when open_when > when_scan {
+                has_hdr = true
+                let hdr_ev = parse_eval_expr(tokens, when_scan, open_when, var_names, var_ptrs, var_types)
+                hdr_reg = token.tok_val(hdr_ev)
+            }
 
-                let w_body_start: I64 = open_when + 1
-                let has_arms: Bool = has_when_arrows(tokens, w_body_start, close_when)
+            let w_body_start = open_when + 1
+            let has_arms = has_when_arrows(tokens, w_body_start, close_when)
 
-                when has_hdr && has_arms == false {
-                    true -> {
-                        let then_lbl: String = next_label("when.then")
-                        emit_ir(codegen_llvm.ll_br_cond(hdr_reg, then_lbl, end_lbl))
-                        emit_ir(codegen_llvm.ll_label(then_lbl))
+            when has_hdr && has_arms == false {
+                let then_lbl = next_label("when.then")
+                emit_ir(codegen_llvm.ll_br_cond(hdr_reg, then_lbl, end_lbl))
+                emit_ir(codegen_llvm.ll_label(then_lbl))
 
-                        ParserState.block_terminated = false
-                        parse_stmt_range(tokens, w_body_start, close_when, var_names, var_ptrs, var_types)
-                        when !ParserState.block_terminated {
-                            true -> { emit_ir(codegen_llvm.ll_br(end_lbl)) }
-                        }
-
-                        emit_ir(codegen_llvm.ll_label(end_lbl))
-                        ParserState.block_terminated = false
-
-                        i = close_when + 1
-                        continue
-                    }
+                ParserState.block_terminated = false
+                parse_stmt_range(tokens, w_body_start, close_when, var_names, var_ptrs, var_types)
+                when !ParserState.block_terminated {
+                    emit_ir(codegen_llvm.ll_br(end_lbl))
                 }
 
-                mut arm_pos: I64 = open_when + 1
-                let arm_steps: I64 = close_when - arm_pos
-                for a_step in 0..arm_steps {
-                    when arm_pos >= close_when {
-                        true -> { break }
-                    }
-
-                    mut arrow_pos: I64 = arm_pos
-                    for k in arm_pos..close_when {
-                        when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "->" {
-                            true -> {
-                                arrow_pos = k
-                                break
-                            }
-                        }
-                    }
-
-                    let arm_scan: I64 = arrow_pos + 1
-                    mut arm_open: I64 = arm_scan
-                    for k in arm_scan..close_when {
-                        when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
-                            true -> {
-                                arm_open = k
-                                break
-                            }
-                        }
-                    }
-                    let arm_close: I64 = find_matching_brace(tokens, arm_open, close_when)
-
-                    let pat_tok: String = tokens[arm_pos]
-                    let is_wildcard: Bool = (arrow_pos - arm_pos == 1) && (token.tok_id_str(pat_tok) != "43") && (token.tok_val(pat_tok) == "_")
-
-                    when is_wildcard {
-                        true -> {
-                            ParserState.block_terminated = false
-                            let arm_body_start: I64 = arm_open + 1
-                            parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types)
-                            when !ParserState.block_terminated {
-                                true -> { emit_ir(codegen_llvm.ll_br(end_lbl)) }
-                            }
-                            arm_pos = close_when
-                            break
-                        }
-                        _ -> {
-                            mut cond_reg: String = ""
-                            when has_hdr {
-                                true -> {
-                                    when (arrow_pos - arm_pos == 1) && (token.tok_id_str(pat_tok) != "43") && (token.tok_val(pat_tok) == "true") {
-                                        true -> { cond_reg = hdr_reg }
-                                        _ -> {
-                                            let pat_ev: String = parse_eval_expr(tokens, arm_pos, arrow_pos, var_names, var_ptrs, var_types)
-                                            let pat_val: String = token.tok_val(pat_ev)
-                                            ParserState.reg_counter = ParserState.reg_counter + 1
-                                            cond_reg = "%r" + ParserState.reg_counter
-                                            emit_ir(codegen_llvm.ll_cmp_typed(cond_reg, "i1", "==", hdr_reg, pat_val))
-                                        }
-                                    }
-                                }
-                                _ -> {
-                                    let cond_ev: String = parse_eval_expr(tokens, arm_pos, arrow_pos, var_names, var_ptrs, var_types)
-                                    cond_reg = token.tok_val(cond_ev)
-                                }
-                            }
-
-                            let then_lbl: String = next_label("when.then")
-                            let next_lbl: String = next_label("when.next")
-
-                            emit_ir(codegen_llvm.ll_br_cond(cond_reg, then_lbl, next_lbl))
-                            emit_ir(codegen_llvm.ll_label(then_lbl))
-
-                            ParserState.block_terminated = false
-                            let arm_body_start: I64 = arm_open + 1
-                            parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types)
-                            when !ParserState.block_terminated {
-                                true -> { emit_ir(codegen_llvm.ll_br(end_lbl)) }
-                            }
-
-                            emit_ir(codegen_llvm.ll_label(next_lbl))
-                            ParserState.block_terminated = false
-                            arm_pos = arm_close + 1
-                        }
-                    }
-                }
-
-                when arm_pos <= close_when {
-                    true -> { emit_ir(codegen_llvm.ll_br(end_lbl)) }
-                }
                 emit_ir(codegen_llvm.ll_label(end_lbl))
                 ParserState.block_terminated = false
 
                 i = close_when + 1
                 continue
             }
+
+            mut arm_pos = open_when + 1
+            let arm_steps = close_when - arm_pos
+            for a_step in 0..arm_steps {
+                when arm_pos >= close_when { break }
+
+                mut arrow_pos = arm_pos
+                for k in arm_pos..close_when {
+                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "->" {
+                        arrow_pos = k
+                        break
+                    }
+                }
+
+                let arm_scan = arrow_pos + 1
+                mut arm_open = arm_scan
+                for k in arm_scan..close_when {
+                    when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
+                        arm_open = k
+                        break
+                    }
+                }
+                let arm_close = find_matching_brace(tokens, arm_open, close_when)
+
+                let pat_tok = tokens[arm_pos]
+                let is_wildcard = (arrow_pos - arm_pos == 1) && (token.tok_id_str(pat_tok) != "43") && (token.tok_val(pat_tok) == "_")
+
+                when {
+                    is_wildcard -> {
+                        ParserState.block_terminated = false
+                        let arm_body_start = arm_open + 1
+                        parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types)
+                        when !ParserState.block_terminated {
+                            emit_ir(codegen_llvm.ll_br(end_lbl))
+                        }
+                        arm_pos = close_when
+                        break
+                    }
+                    _ -> {
+                        mut cond_reg = ""
+                        when {
+                            has_hdr -> {
+                                when {
+                                    (arrow_pos - arm_pos == 1) && (token.tok_id_str(pat_tok) != "43") && (token.tok_val(pat_tok) == "true") -> {
+                                        cond_reg = hdr_reg
+                                    }
+                                    _ -> {
+                                        let pat_ev = parse_eval_expr(tokens, arm_pos, arrow_pos, var_names, var_ptrs, var_types)
+                                        let pat_val = token.tok_val(pat_ev)
+                                        ParserState.reg_counter = ParserState.reg_counter + 1
+                                        cond_reg = "%r" + ParserState.reg_counter
+                                        emit_ir(codegen_llvm.ll_cmp_typed(cond_reg, "i1", "==", hdr_reg, pat_val))
+                                    }
+                                }
+                            }
+                            _ -> {
+                                let cond_ev = parse_eval_expr(tokens, arm_pos, arrow_pos, var_names, var_ptrs, var_types)
+                                cond_reg = token.tok_val(cond_ev)
+                            }
+                        }
+
+                        let then_lbl = next_label("when.then")
+                        let next_lbl = next_label("when.next")
+
+                        emit_ir(codegen_llvm.ll_br_cond(cond_reg, then_lbl, next_lbl))
+                        emit_ir(codegen_llvm.ll_label(then_lbl))
+
+                        ParserState.block_terminated = false
+                        let arm_body_start = arm_open + 1
+                        parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types)
+                        when !ParserState.block_terminated {
+                            emit_ir(codegen_llvm.ll_br(end_lbl))
+                        }
+
+                        emit_ir(codegen_llvm.ll_label(next_lbl))
+                        ParserState.block_terminated = false
+                        arm_pos = arm_close + 1
+                    }
+                }
+            }
+
+            when arm_pos <= close_when {
+                emit_ir(codegen_llvm.ll_br(end_lbl))
+            }
+            emit_ir(codegen_llvm.ll_label(end_lbl))
+            ParserState.block_terminated = false
+
+            i = close_when + 1
+            continue
         }
 
         when id == "15" {
-            true -> {
-                let expr_start: I64 = i + 1
-                let end_p: I64 = scan_expr_end(tokens, expr_start, range_end)
+            let expr_start = i + 1
+            let end_p = scan_expr_end(tokens, expr_start, range_end)
 
-                let ev: String = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-                let expr_val: String = token.tok_val(ev)
-                emit_ir(codegen_llvm.ll_ret_typed(ParserState.current_ret_type, expr_val))
-                ParserState.block_terminated = true
+            let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
+            let expr_val = token.tok_val(ev)
+            emit_ir(codegen_llvm.ll_ret_typed(ParserState.current_ret_type, expr_val))
+            ParserState.block_terminated = true
 
-                i = end_p
-                continue
-            }
+            i = end_p
+            continue
         }
 
         when id == "10" || id == "11" {
-            true -> {
-                when i + 4 < range_end {
-                    true -> {
-                        let name_tok: String = tokens[i + 1]
-                        let col_tok: String = tokens[i + 2]
-                        let type_tok: String = tokens[i + 3]
-                        let eq_tok: String = tokens[i + 4]
-                        when token.tok_val(col_tok) == ":" && token.tok_val(eq_tok) == "=" {
-                            true -> {
-                                let var_name: String = token.tok_val(name_tok)
-                                let var_ll_ty: String = evon_type_to_ll(token.tok_val(type_tok))
-                                let expr_start: I64 = i + 5
-                                let end_p: I64 = scan_expr_end(tokens, expr_start, range_end)
+            when i + 4 < range_end {
+                let name_tok = tokens[i + 1]
+                let col_tok = tokens[i + 2]
+                let type_tok = tokens[i + 3]
+                let eq_tok = tokens[i + 4]
+                when token.tok_val(col_tok) == ":" && token.tok_val(eq_tok) == "=" {
+                    let var_name = token.tok_val(name_tok)
+                    let var_ll_ty = evon_type_to_ll(token.tok_val(type_tok))
+                    let expr_start = i + 5
+                    let end_p = scan_expr_end(tokens, expr_start, range_end)
 
-                                let ev: String = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-                                let expr_val: String = token.tok_val(ev)
+                    let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
+                    let expr_val = token.tok_val(ev)
 
-                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                let ptr_reg: String = "%p_" + var_name + "_" + ParserState.reg_counter
-                                emit_ir(codegen_llvm.ll_alloca(var_ll_ty, ptr_reg, expr_val))
-                                var_names.push(var_name)
-                                var_ptrs.push(ptr_reg)
-                                var_types.push(var_ll_ty)
+                    ParserState.reg_counter = ParserState.reg_counter + 1
+                    let ptr_reg = "%p_" + var_name + "_" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_alloca(var_ll_ty, ptr_reg, expr_val))
+                    var_names.push(var_name)
+                    var_ptrs.push(ptr_reg)
+                    var_types.push(var_ll_ty)
 
-                                i = end_p
-                                continue
-                            }
-                        }
-                    }
+                    i = end_p
+                    continue
                 }
-                when i + 2 < range_end {
-                    true -> {
-                        let name_tok: String = tokens[i + 1]
-                        let eq_tok: String = tokens[i + 2]
-                        when token.tok_val(eq_tok) == "=" {
-                            true -> {
-                                let var_name: String = token.tok_val(name_tok)
-                                let expr_start: I64 = i + 3
-                                let end_p: I64 = scan_expr_end(tokens, expr_start, range_end)
+            }
+            when i + 2 < range_end {
+                let name_tok = tokens[i + 1]
+                let eq_tok = tokens[i + 2]
+                when token.tok_val(eq_tok) == "=" {
+                    let var_name = token.tok_val(name_tok)
+                    let expr_start = i + 3
+                    let end_p = scan_expr_end(tokens, expr_start, range_end)
 
-                                let ev: String = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-                                let var_ll_ty: String = token.tok_id_str(ev)
-                                let expr_val: String = token.tok_val(ev)
+                    let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
+                    let var_ll_ty = token.tok_id_str(ev)
+                    let expr_val = token.tok_val(ev)
 
-                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                let ptr_reg: String = "%p_" + var_name + "_" + ParserState.reg_counter
-                                emit_ir(codegen_llvm.ll_alloca(var_ll_ty, ptr_reg, expr_val))
-                                var_names.push(var_name)
-                                var_ptrs.push(ptr_reg)
-                                var_types.push(var_ll_ty)
+                    ParserState.reg_counter = ParserState.reg_counter + 1
+                    let ptr_reg = "%p_" + var_name + "_" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_alloca(var_ll_ty, ptr_reg, expr_val))
+                    var_names.push(var_name)
+                    var_ptrs.push(ptr_reg)
+                    var_types.push(var_ll_ty)
 
-                                i = end_p
-                                continue
-                            }
-                        }
-                    }
+                    i = end_p
+                    continue
                 }
             }
         }
 
         when id == "44" && i + 3 < range_end {
-            true -> {
-                when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 2]) == "push" && token.tok_val(tokens[i + 3]) == "(" {
-                    true -> {
-                        mut target_ptr: String = ""
-                        mut found_list: Bool = false
-                        for vi in 0..var_names.len() {
-                            when var_names[vi] == val && var_types[vi] == "%evon.list" {
-                                true -> {
-                                    target_ptr = var_ptrs[vi]
-                                    found_list = true
-                                }
-                            }
-                        }
-                        when found_list {
-                            true -> {
-                                let start_j: I64 = i + 4
-                                mut p_depth: I64 = 1
-                                mut close_p: I64 = start_j
-                                for j in start_j..range_end {
-                                    when token.tok_id_str(tokens[j]) == "43" {
-                                        true -> { continue }
-                                    }
-                                    let vj: String = token.tok_val(tokens[j])
-                                    when vj == "(" { true -> { p_depth = p_depth + 1 } }
-                                    when vj == ")" {
-                                        true -> {
-                                            p_depth = p_depth - 1
-                                            when p_depth == 0 {
-                                                true -> {
-                                                    close_p = j
-                                                    break
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                let ev: String = parse_eval_expr(tokens, start_j, close_p, var_names, var_ptrs, var_types)
-                                let ev_val: String = token.tok_val(ev)
-                                ParserState.reg_counter = ParserState.reg_counter + 1
-                                let pfx: String = "%lp" + ParserState.reg_counter
-                                emit_ir(codegen_llvm.ll_list_push_ptr(target_ptr, ev_val, pfx))
-
-                                i = close_p + 1
-                                continue
+            when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 2]) == "push" && token.tok_val(tokens[i + 3]) == "(" {
+                mut target_ptr = ""
+                mut found_list = false
+                for vi in 0..var_names.len() {
+                    when var_names[vi] == val && var_types[vi] == "%evon.list" {
+                        target_ptr = var_ptrs[vi]
+                        found_list = true
+                    }
+                }
+                when found_list {
+                    let start_j = i + 4
+                    mut p_depth = 1
+                    mut close_p = start_j
+                    for j in start_j..range_end {
+                        when token.tok_id_str(tokens[j]) == "43" { continue }
+                        let vj = token.tok_val(tokens[j])
+                        when vj == "(" { p_depth = p_depth + 1 }
+                        when vj == ")" {
+                            p_depth = p_depth - 1
+                            when p_depth == 0 {
+                                close_p = j
+                                break
                             }
                         }
                     }
+
+                    let ev = parse_eval_expr(tokens, start_j, close_p, var_names, var_ptrs, var_types)
+                    let ev_val = token.tok_val(ev)
+                    ParserState.reg_counter = ParserState.reg_counter + 1
+                    let pfx = "%lp" + ParserState.reg_counter
+                    emit_ir(codegen_llvm.ll_list_push_ptr(target_ptr, ev_val, pfx))
+
+                    i = close_p + 1
+                    continue
                 }
             }
         }
 
         // Asignacion a campo de state (MiEstado.campo = ...) o struct (p.stock = ...)
         when id == "44" && i + 3 < range_end {
-            true -> {
-                when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 3]) == "=" {
-                    true -> {
-                        let fl_name: String = token.tok_val(tokens[i + 2])
-                        let f_ty: String = lookup_table(ParserState.state_fields, val + "." + fl_name, "")
-                        when f_ty != "" {
-                            true -> {
-                                let expr_start: I64 = i + 4
-                                let end_p: I64 = scan_expr_end(tokens, expr_start, range_end)
-                                let ev: String = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-                                let expr_val: String = token.tok_val(ev)
-                                emit_ir(codegen_llvm.ll_state_store(val, fl_name, f_ty, expr_val))
-                                i = end_p
-                                continue
-                            }
-                        }
-                        mut st_done: Bool = false
-                        mut st_end_p: I64 = i
-                        for vi in 0..var_names.len() {
-                            when var_names[vi] == val {
-                                true -> {
-                                    let st_name: String = strip_struct_prefix(var_types[vi])
-                                    when st_name != "" {
-                                        true -> {
-                                            let f_idx: String = lookup_table(ParserState.struct_field_idx, st_name + "." + fl_name, "")
-                                            let sf_ty: String = lookup_table(ParserState.struct_field_ty, st_name + "." + fl_name, "")
-                                            when f_idx != "" && sf_ty != "" {
-                                                true -> {
-                                                    let expr_start: I64 = i + 4
-                                                    st_end_p = scan_expr_end(tokens, expr_start, range_end)
-                                                    let ev: String = parse_eval_expr(tokens, expr_start, st_end_p, var_names, var_ptrs, var_types)
-                                                    let expr_val: String = token.tok_val(ev)
-                                                    ParserState.reg_counter = ParserState.reg_counter + 1
-                                                    let pfx: String = "%sw" + ParserState.reg_counter
-                                                    emit_ir(codegen_llvm.ll_struct_set_field(st_name, var_ptrs[vi], f_idx, sf_ty, expr_val, pfx))
-                                                    st_done = true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        when st_done {
-                            true -> {
-                                i = st_end_p
-                                continue
+            when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 3]) == "=" {
+                let fl_name = token.tok_val(tokens[i + 2])
+                let f_ty = lookup_table(ParserState.state_fields, val + "." + fl_name, "")
+                when f_ty != "" {
+                    let expr_start = i + 4
+                    let end_p = scan_expr_end(tokens, expr_start, range_end)
+                    let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
+                    let expr_val = token.tok_val(ev)
+                    emit_ir(codegen_llvm.ll_state_store(val, fl_name, f_ty, expr_val))
+                    emit_rules_check()
+                    i = end_p
+                    continue
+                }
+                mut st_done = false
+                mut st_end_p = i
+                for vi in 0..var_names.len() {
+                    when var_names[vi] == val {
+                        let st_name = strip_struct_prefix(var_types[vi])
+                        when st_name != "" {
+                            let f_idx = lookup_table(ParserState.struct_field_idx, st_name + "." + fl_name, "")
+                            let sf_ty = lookup_table(ParserState.struct_field_ty, st_name + "." + fl_name, "")
+                            when f_idx != "" && sf_ty != "" {
+                                let expr_start = i + 4
+                                st_end_p = scan_expr_end(tokens, expr_start, range_end)
+                                let ev = parse_eval_expr(tokens, expr_start, st_end_p, var_names, var_ptrs, var_types)
+                                let expr_val = token.tok_val(ev)
+                                ParserState.reg_counter = ParserState.reg_counter + 1
+                                let pfx = "%sw" + ParserState.reg_counter
+                                emit_ir(codegen_llvm.ll_struct_set_field(st_name, var_ptrs[vi], f_idx, sf_ty, expr_val, pfx))
+                                st_done = true
                             }
                         }
                     }
                 }
+                when st_done {
+                    i = st_end_p
+                    continue
+                }
+            }
+        }
+
+        // Studio.print(...) -> redirige a print(...)
+        when id == "44" && val == "Studio" && i + 2 < range_end {
+            when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 2]) == "print" {
+                i = i + 2
+                continue
             }
         }
 
         when id == "44" && val == "print" {
-            true -> {
-                when i + 2 < range_end {
-                    true -> {
-                        when token.tok_val(tokens[i + 1]) == "(" {
-                            true -> {
-                                let start_j: I64 = i + 2
-                                mut p_depth: I64 = 1
-                                mut close_p: I64 = start_j
-                                for j in start_j..range_end {
-                                    when token.tok_id_str(tokens[j]) == "43" {
-                                        true -> { continue }
-                                    }
-                                    let vj: String = token.tok_val(tokens[j])
-                                    when vj == "(" { true -> { p_depth = p_depth + 1 } }
-                                    when vj == ")" {
-                                        true -> {
-                                            p_depth = p_depth - 1
-                                            when p_depth == 0 {
-                                                true -> {
-                                                    close_p = j
-                                                    break
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                let ev: String = parse_eval_expr(tokens, start_j, close_p, var_names, var_ptrs, var_types)
-                                let ev_kind: String = token.tok_id_str(ev)
-                                let ev_val: String = token.tok_val(ev)
-
-                                when ev_kind == "ptr" {
-                                    true -> {
-                                        emit_ir(codegen_llvm.ll_print_str(ev_val))
-                                    }
-                                    _ -> {
-                                        emit_ir(codegen_llvm.ll_print_i64(ev_val))
-                                    }
-                                }
-
-                                i = close_p + 1
-                                continue
+            when i + 2 < range_end {
+                when token.tok_val(tokens[i + 1]) == "(" {
+                    let start_j = i + 2
+                    mut p_depth = 1
+                    mut close_p = start_j
+                    for j in start_j..range_end {
+                        when token.tok_id_str(tokens[j]) == "43" { continue }
+                        let vj = token.tok_val(tokens[j])
+                        when vj == "(" { p_depth = p_depth + 1 }
+                        when vj == ")" {
+                            p_depth = p_depth - 1
+                            when p_depth == 0 {
+                                close_p = j
+                                break
                             }
                         }
                     }
+
+                    let ev = parse_eval_expr(tokens, start_j, close_p, var_names, var_ptrs, var_types)
+                    let ev_kind = token.tok_id_str(ev)
+                    let ev_val = token.tok_val(ev)
+
+                    when {
+                        ev_kind == "ptr" -> { emit_ir(codegen_llvm.ll_print_str(ev_val)) }
+                        ev_kind == "i1" -> {
+                            ParserState.reg_counter = ParserState.reg_counter + 1
+                            let pfx = "%pb" + ParserState.reg_counter
+                            emit_ir(codegen_llvm.ll_print_bool(ev_val, pfx))
+                        }
+                        _ -> { emit_ir(codegen_llvm.ll_print_i64(ev_val)) }
+                    }
+
+                    i = close_p + 1
+                    continue
                 }
             }
         }
 
         when id == "44" {
-            true -> {
-                mut lp_pos: I64 = -1
-                when i + 1 < range_end {
-                    true -> {
-                        when token.tok_val(tokens[i + 1]) == "(" {
-                            true -> { lp_pos = i + 1 }
+            mut lp_pos = -1
+            when i + 1 < range_end {
+                when token.tok_val(tokens[i + 1]) == "(" { lp_pos = i + 1 }
+            }
+            when lp_pos == -1 && i + 3 < range_end {
+                when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 3]) == "(" {
+                    lp_pos = i + 3
+                }
+            }
+            when lp_pos > 0 {
+                let start_j = lp_pos + 1
+                mut p_depth = 1
+                mut close_p = start_j
+                for j in start_j..range_end {
+                    when token.tok_id_str(tokens[j]) == "43" { continue }
+                    let vj = token.tok_val(tokens[j])
+                    when vj == "(" { p_depth = p_depth + 1 }
+                    when vj == ")" {
+                        p_depth = p_depth - 1
+                        when p_depth == 0 {
+                            close_p = j
+                            break
                         }
                     }
                 }
-                when lp_pos == -1 && i + 3 < range_end {
-                    true -> {
-                        when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 3]) == "(" {
-                            true -> { lp_pos = i + 3 }
-                        }
-                    }
-                }
-                when lp_pos > 0 {
-                    true -> {
-                        let start_j: I64 = lp_pos + 1
-                        mut p_depth: I64 = 1
-                        mut close_p: I64 = start_j
-                        for j in start_j..range_end {
-                            when token.tok_id_str(tokens[j]) == "43" {
-                                true -> { continue }
-                            }
-                            let vj: String = token.tok_val(tokens[j])
-                            when vj == "(" { true -> { p_depth = p_depth + 1 } }
-                            when vj == ")" {
-                                true -> {
-                                    p_depth = p_depth - 1
-                                    when p_depth == 0 {
-                                        true -> {
-                                            close_p = j
-                                            break
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        let call_end: I64 = close_p + 1
-                        parse_eval_expr(tokens, i, call_end, var_names, var_ptrs, var_types)
-                        i = call_end
-                        continue
-                    }
-                }
+                let call_end = close_p + 1
+                parse_eval_expr(tokens, i, call_end, var_names, var_ptrs, var_types)
+                i = call_end
+                continue
             }
         }
 
         when id == "44" && i + 1 < range_end {
-            true -> {
-                when token.tok_val(tokens[i + 1]) == "=" {
-                    true -> {
-                        mut target_ptr: String = ""
-                        mut target_ty: String = "i64"
-                        mut found_var: Bool = false
-                        for vi in 0..var_names.len() {
-                            when var_names[vi] == val {
-                                true -> {
-                                    target_ptr = var_ptrs[vi]
-                                    target_ty = var_types[vi]
-                                    found_var = true
-                                }
-                            }
-                        }
-                        when found_var {
-                            true -> {
-                                let expr_start: I64 = i + 2
-                                let end_p: I64 = scan_expr_end(tokens, expr_start, range_end)
-
-                                let ev: String = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-                                let expr_val: String = token.tok_val(ev)
-
-                                emit_ir(codegen_llvm.ll_store(target_ty, target_ptr, expr_val))
-                                i = end_p
-                                continue
-                            }
-                        }
+            when token.tok_val(tokens[i + 1]) == "=" {
+                mut target_ptr = ""
+                mut target_ty = "i64"
+                mut found_var = false
+                for vi in 0..var_names.len() {
+                    when var_names[vi] == val {
+                        target_ptr = var_ptrs[vi]
+                        target_ty = var_types[vi]
+                        found_var = true
                     }
                 }
+                when found_var {
+                    let expr_start = i + 2
+                    let end_p = scan_expr_end(tokens, expr_start, range_end)
+
+                    let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
+                    let expr_val = token.tok_val(ev)
+
+                    emit_ir(codegen_llvm.ll_store(target_ty, target_ptr, expr_val))
+                    i = end_p
+                    continue
+                }
+            }
+        }
+
+        // Sentencia pipe suelta: 10 >> doble >> print
+        let pipe_end = scan_expr_end(tokens, i, range_end)
+        when pipe_end > i + 1 {
+            mut has_pipe = false
+            for pk in i..pipe_end {
+                when token.tok_id_str(tokens[pk]) != "43" && token.tok_val(tokens[pk]) == ">>" {
+                    has_pipe = true
+                }
+            }
+            when has_pipe {
+                parse_eval_expr(tokens, i, pipe_end, var_names, var_ptrs, var_types)
+                i = pipe_end
+                continue
             }
         }
 
@@ -2037,6 +1808,7 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.struct_defs = ""
     ParserState.struct_field_idx = ""
     ParserState.struct_field_ty = ""
+    ParserState.rules_list = ""
     ParserState.globals_out = codegen_llvm.ll_header()
     ParserState.funcs_out = ""
     ParserState.body_out = codegen_llvm.ll_main_open()
@@ -2046,8 +1818,8 @@ pub action parse_compile_tokens(tokens: List) -> String {
     mut empty_types: List = []
     parse_stmt_range(tokens, 0, tokens.len(), empty_names, empty_ptrs, empty_types)
 
-    when !ParserState.block_terminated {
-        true -> { ParserState.body_out = ParserState.body_out + codegen_llvm.ll_main_close() }
+    when {
+        !ParserState.block_terminated -> { ParserState.body_out = ParserState.body_out + codegen_llvm.ll_main_close() }
         _ -> { ParserState.body_out = ParserState.body_out + "}\n" }
     }
     return ParserState.globals_out + ParserState.funcs_out + ParserState.body_out

@@ -1,0 +1,7 @@
+// nodes.lock — Indice estructural del proyecto (generado por evon_self)
+project "evon_project"
+
+file "main.evon" {
+    hash: "evon:0fe033a806076f06"
+}
+

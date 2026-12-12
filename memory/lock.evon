@@ -2,25 +2,93 @@ module lock
 
 use fs_native
 
-pub func lock_count_pattern(src, pattern: String) -> I64 {
-    let n = src.len()
-    let m = pattern.len()
-    when m == 0 || m > n { return 0 }
+extern func system(cmd: String) -> I32
+extern func access(path: String, mode: I64) -> I32
 
-    mut count = 0
+state LockState {
+    mut project_name: String = "evon_project"
+    mut old_records: String = ""
+    mut new_files: String = ""
+    mut new_nodes: String = ""
+    mut matched_old_uuids: String = ""
+    mut count_unchanged: I64 = 0
+    mut count_modified: I64 = 0
+    mut count_renamed: I64 = 0
+    mut count_added: I64 = 0
+}
+
+func lock_char_code(ch: String) -> I64 {
+    let table = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    for i in 0..table.len() {
+        when table[i] == ch { return i + 32 }
+    }
+    return 10
+}
+
+func lock_hex_digit(n: I64) -> String {
+    let hex = "0123456789abcdef"
+    when n >= 0 && n < 16 { return hex[n] }
+    return "0"
+}
+
+func lock_to_hex8(val: I64) -> String {
+    mut v = val
+    when v < 0 { v = 0 - v }
+    mut res = ""
+    for step in 0..8 {
+        let q = v / 16
+        let r = v - (q * 16)
+        res = lock_hex_digit(r) + res
+        v = q
+    }
+    return res
+}
+
+pub func lock_hash(text: String) -> String {
+    mut h1 = 5381
+    mut h2 = 216613626
+    let mod1 = 1000000007
+    let mod2 = 1000000009
+
+    for ch in text {
+        let c = lock_char_code(ch)
+        h1 = (h1 * 31) + c
+        h1 = h1 - ((h1 / mod1) * mod1)
+        when h1 < 0 { h1 = h1 + mod1 }
+
+        h2 = (h2 * 131) + c + 7
+        h2 = h2 - ((h2 / mod2) * mod2)
+        when h2 < 0 { h2 = h2 + mod2 }
+    }
+    return "evon:" + lock_to_hex8(h1) + lock_to_hex8(h2)
+}
+
+func lock_kind_hex(code: String) -> String {
+    when code == "state" { return "0x0201" }
+    when code == "rule" { return "0x0202" }
+    when code == "action" { return "0x0203" }
+    when code == "func" { return "0x0204" }
+    when code == "struct" { return "0x0205" }
+    return "0x0200"
+}
+
+func lock_str_contains(haystack, needle: String) -> Bool {
+    let n = haystack.len()
+    let m = needle.len()
+    when m == 0 || m > n { return false }
     let limit = n - m + 1
     for i in 0..limit {
-        mut matched = true
+        mut ok = true
         for j in 0..m {
             let idx = i + j
-            when src[idx] != pattern[j] {
-                matched = false
+            when haystack[idx] != needle[j] {
+                ok = false
                 break
             }
         }
-        when matched { count = count + 1 }
+        when ok { return true }
     }
-    return count
+    return false
 }
 
 pub func lock_extract_quoted_after(src, key: String) -> String {
@@ -38,12 +106,10 @@ pub func lock_extract_quoted_after(src, key: String) -> String {
                 break
             }
         }
-
         when matched {
             let pos = i + m
             mut val_start = pos
             mut found_quote = false
-
             for k in pos..n {
                 let ch_q = src[k]
                 when ch_q == "\"" {
@@ -53,7 +119,6 @@ pub func lock_extract_quoted_after(src, key: String) -> String {
                 }
                 when ch_q == "\n" { break }
             }
-
             when found_quote {
                 mut res = ""
                 for k in val_start..n {
@@ -68,28 +133,543 @@ pub func lock_extract_quoted_after(src, key: String) -> String {
     return ""
 }
 
-pub func lock_verify(lock_path: String) -> I64 {
-    let content = fs_native.read_file(lock_path, 32768)
-    let size = content.len()
+func lock_field(rec: String, target_idx: I64) -> String {
+    mut cur_idx = 0
+    mut out = ""
+    for ch in rec {
+        when {
+            ch == "|" -> {
+                when cur_idx == target_idx { return out }
+                cur_idx = cur_idx + 1
+                out = ""
+            }
+            _ -> {
+                when cur_idx == target_idx { out = out + ch }
+            }
+        }
+    }
+    when cur_idx == target_idx { return out }
+    return ""
+}
 
-    when size == 0 {
-        print("[IMMUNE SYSTEM / evon_self] Aviso: no se encontro " + lock_path)
-        return 0
+action lock_parse_old_nodes(content: String) {
+    let n = content.len()
+    let needle = "node \""
+    let m = needle.len()
+    when n < m { return }
+
+    let limit = n - m + 1
+    mut i = 0
+    for step in 0..n {
+        when i >= limit { break }
+        mut ok = true
+        for j in 0..m {
+            let idx = i + j
+            when content[idx] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        when ok {
+            mut block_end = n
+            for k in i..n {
+                when content[k] == "}" {
+                    block_end = k + 1
+                    break
+                }
+            }
+            mut block = ""
+            for k in i..block_end {
+                block = block + content[k]
+            }
+            let uuid = lock_extract_quoted_after(block, "node ")
+            let code = lock_extract_quoted_after(block, "code: ")
+            let sym = lock_extract_quoted_after(block, "sym: ")
+            let file = lock_extract_quoted_after(block, "file: ")
+            let h = lock_extract_quoted_after(block, "hash: ")
+            let bh = lock_extract_quoted_after(block, "body_hash: ")
+
+            when uuid != "" && sym != "" {
+                LockState.old_records = LockState.old_records + uuid + "|" + code + "|" + sym + "|" + file + "|" + h + "|" + bh + "\n"
+            }
+            i = block_end
+            continue
+        }
+        i = i + 1
+    }
+}
+
+pub action lock_begin(lock_path: String) {
+    LockState.project_name = "evon_project"
+    LockState.old_records = ""
+    LockState.new_files = ""
+    LockState.new_nodes = ""
+    LockState.matched_old_uuids = ""
+    LockState.count_unchanged = 0
+    LockState.count_modified = 0
+    LockState.count_renamed = 0
+    LockState.count_added = 0
+
+    when access(lock_path, 0) != 0 {
+        print("[IMMUNE SYSTEM / evon_self] Creando nuevo grafo estructural: " + lock_path)
+        return
     }
 
-    let proyecto = lock_extract_quoted_after(content, "project ")
-    let total_files = lock_count_pattern(content, "file \"")
-    mut total_nodes = lock_count_pattern(content, "node \"")
-    when total_nodes == 0 {
-        total_nodes = lock_count_pattern(content, "uuid:")
+    let content = fs_native.read_file(lock_path, 131072)
+    when content.len() == 0 {
+        print("[IMMUNE SYSTEM / evon_self] Creando nuevo grafo estructural: " + lock_path)
+        return
     }
-    let total_hashes = lock_count_pattern(content, "hash:")
 
-    print("[IMMUNE SYSTEM / evon_self] Lockfile verificado: " + lock_path)
-    print("  - Proyecto: " + proyecto)
-    print("  - Archivos rastreados: " + total_files)
-    print("  - Nodos registrados: " + total_nodes)
-    print("  - Firmas hash verificadas: " + total_hashes)
+    let proj = lock_extract_quoted_after(content, "project ")
+    when proj != "" { LockState.project_name = proj }
+    lock_parse_old_nodes(content)
+}
 
-    return total_hashes
+func is_top_decl_kw(tok: String) -> Bool {
+    let id = token.tok_id_str(tok)
+    when id == "43" { return false }
+    let v = token.tok_val(tok)
+    when v == "pub" || v == "func" || v == "action" || v == "state" || v == "struct" || v == "rule" || v == "extern" || v == "start" {
+        return true
+    }
+    return false
+}
+
+pub action lock_index_source(file_path, src: String, toks: List) {
+    let fhash = lock_hash(src)
+    LockState.new_files = LockState.new_files + file_path + "|" + fhash + "\n"
+
+    let n = toks.len()
+    mut depth = 0
+    mut i = 0
+    for step in 0..n {
+        when i >= n { break }
+        let t = toks[i]
+        let id = token.tok_id_str(t)
+        let v = token.tok_val(t)
+
+        when id != "43" {
+            when v == "{" { depth = depth + 1 }
+            when v == "}" { depth = depth - 1 }
+        }
+
+        when depth == 0 && id != "43" {
+            when v == "state" || v == "struct" || v == "rule" || v == "action" || v == "func" {
+                mut is_extern = false
+                when i > 0 {
+                    when token.tok_val(toks[i - 1]) == "extern" { is_extern = true }
+                }
+                when !is_extern && i + 2 < n {
+                    mut is_pub = "false"
+                    when i > 0 {
+                        when token.tok_val(toks[i - 1]) == "pub" { is_pub = "true" }
+                    }
+                    let sym = token.tok_val(toks[i + 1])
+
+                    mut end_idx = i + 2
+                    mut found_brace = false
+                    mut is_arrow = false
+                    mut brace_pos = i + 2
+                    for k in (i + 2)..n {
+                        when token.tok_id_str(toks[k]) == "43" { continue }
+                        let vk = token.tok_val(toks[k])
+                        when vk == "{" {
+                            found_brace = true
+                            brace_pos = k
+                            break
+                        }
+                        when vk == "=>" {
+                            is_arrow = true
+                            brace_pos = k
+                            break
+                        }
+                    }
+
+                    when {
+                        found_brace -> {
+                            mut b_d = 1
+                            end_idx = brace_pos + 1
+                            for k in (brace_pos + 1)..n {
+                                when token.tok_id_str(toks[k]) == "43" { continue }
+                                let vk = token.tok_val(toks[k])
+                                when vk == "{" { b_d = b_d + 1 }
+                                when vk == "}" {
+                                    b_d = b_d - 1
+                                    when b_d == 0 {
+                                        end_idx = k + 1
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                        is_arrow -> {
+                            end_idx = brace_pos + 1
+                            for k in (brace_pos + 1)..n {
+                                when is_top_decl_kw(toks[k]) {
+                                    end_idx = k
+                                    break
+                                }
+                                end_idx = k + 1
+                            }
+                        }
+                    }
+
+                    mut body_str = v + "|"
+                    for k in (i + 2)..end_idx {
+                        body_str = body_str + toks[k] + " "
+                    }
+                    let full_str = sym + "|" + body_str
+                    let h = lock_hash(full_str)
+                    let bh = lock_hash(body_str)
+
+                    LockState.new_nodes = LockState.new_nodes + v + "|" + sym + "|" + file_path + "|" + is_pub + "|" + h + "|" + bh + "\n"
+                    i = end_idx
+                    continue
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+func find_old_by_sym(code, sym, file: String) -> String {
+    let recs = LockState.old_records
+    mut line = ""
+    for ch in recs {
+        when {
+            ch == "\n" -> {
+                when line != "" {
+                    let o_code = lock_field(line, 1)
+                    let o_sym = lock_field(line, 2)
+                    let o_file = lock_field(line, 3)
+                    when o_code == code && o_sym == sym && o_file == file { return line }
+                    line = ""
+                }
+            }
+            _ -> { line = line + ch }
+        }
+    }
+    return ""
+}
+
+func find_old_by_body_hash(code, file, bh: String) -> String {
+    let recs = LockState.old_records
+    mut line = ""
+    for ch in recs {
+        when {
+            ch == "\n" -> {
+                when line != "" {
+                    let o_uuid = lock_field(line, 0)
+                    let o_code = lock_field(line, 1)
+                    let o_file = lock_field(line, 3)
+                    let o_bh = lock_field(line, 5)
+                    when o_code == code && o_file == file && o_bh == bh {
+                        when !lock_str_contains(LockState.matched_old_uuids, "|" + o_uuid + "|") {
+                            return line
+                        }
+                    }
+                    line = ""
+                }
+            }
+            _ -> { line = line + ch }
+        }
+    }
+    return ""
+}
+
+pub action lock_commit(lock_path: String) -> I64 {
+    mut out = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
+    out = out + "project \"" + LockState.project_name + "\"\n\n"
+
+    // 1. Seccion de archivos
+    mut fline = ""
+    mut total_files = 0
+    for ch in LockState.new_files {
+        when {
+            ch == "\n" -> {
+                when fline != "" {
+                    let fpath = lock_field(fline, 0)
+                    let fhash = lock_field(fline, 1)
+                    out = out + "file \"" + fpath + "\" {\n"
+                    out = out + "    hash: \"" + fhash + "\"\n"
+                    out = out + "}\n\n"
+                    total_files = total_files + 1
+                    fline = ""
+                }
+            }
+            _ -> { fline = fline + ch }
+        }
+    }
+
+    // 2. Primera pasada: marcar todos los nodos que conservaron su nombre
+    mut nline = ""
+    for ch in LockState.new_nodes {
+        when {
+            ch == "\n" -> {
+                when nline != "" {
+                    let code = lock_field(nline, 0)
+                    let sym = lock_field(nline, 1)
+                    let file = lock_field(nline, 2)
+                    let old_rec = find_old_by_sym(code, sym, file)
+                    when old_rec != "" {
+                        let o_uuid = lock_field(old_rec, 0)
+                        LockState.matched_old_uuids = LockState.matched_old_uuids + "|" + o_uuid + "|"
+                    }
+                    nline = ""
+                }
+            }
+            _ -> { nline = nline + ch }
+        }
+    }
+
+    // 3. Segunda pasada: clasificar UNCHANGED / MODIFIED / RENAMED / ADDED
+    mut total_nodes = 0
+    nline = ""
+    for ch in LockState.new_nodes {
+        when {
+            ch == "\n" -> {
+                when nline != "" {
+                    let code = lock_field(nline, 0)
+                    let sym = lock_field(nline, 1)
+                    let file = lock_field(nline, 2)
+                    let is_pub = lock_field(nline, 3)
+                    let h = lock_field(nline, 4)
+                    let bh = lock_field(nline, 5)
+
+                    mut uuid = ""
+                    mut alias_from = ""
+                    let old_same = find_old_by_sym(code, sym, file)
+                    when {
+                        old_same != "" -> {
+                            uuid = lock_field(old_same, 0)
+                            let old_bh = lock_field(old_same, 5)
+                            when {
+                                old_bh == bh -> { LockState.count_unchanged = LockState.count_unchanged + 1 }
+                                _ -> { LockState.count_modified = LockState.count_modified + 1 }
+                            }
+                        }
+                        _ -> {
+                            let old_ren = find_old_by_body_hash(code, file, bh)
+                            when {
+                                old_ren != "" -> {
+                                    uuid = lock_field(old_ren, 0)
+                                    alias_from = lock_field(old_ren, 2)
+                                    LockState.matched_old_uuids = LockState.matched_old_uuids + "|" + uuid + "|"
+                                    LockState.count_renamed = LockState.count_renamed + 1
+                                    print("[IMMUNE SYSTEM] [RENAMED] " + code + " " + alias_from + " -> " + sym + " (uuid: " + uuid + ")")
+                                }
+                                _ -> {
+                                    uuid = "evon-" + lock_hash(file + ":" + code + ":" + sym + ":" + total_nodes)
+                                    LockState.count_added = LockState.count_added + 1
+                                }
+                            }
+                        }
+                    }
+
+                    out = out + "node \"" + uuid + "\" {\n"
+                    out = out + "    kind: " + lock_kind_hex(code) + "\n"
+                    out = out + "    code: \"" + code + "\"\n"
+                    out = out + "    sym: \"" + sym + "\"\n"
+                    when alias_from != "" {
+                        out = out + "    alias_from: \"" + alias_from + "\"\n"
+                    }
+                    out = out + "    file: \"" + file + "\"\n"
+                    out = out + "    pub: " + is_pub + "\n"
+                    out = out + "    hash: \"" + h + "\"\n"
+                    out = out + "    body_hash: \"" + bh + "\"\n"
+                    out = out + "}\n\n"
+
+                    total_nodes = total_nodes + 1
+                    nline = ""
+                }
+            }
+            _ -> { nline = nline + ch }
+        }
+    }
+
+    system("mkdir -p .evon")
+    fs_native.write_file(lock_path, out)
+
+    print("[IMMUNE SYSTEM / evon_self] Grafo actualizado: " + lock_path)
+    print("  - Archivos: " + total_files + " | Nodos: " + total_nodes)
+    print("  - Estado: " + LockState.count_unchanged + " sin cambios, " + LockState.count_modified + " modificados, " + LockState.count_renamed + " renombrados, " + LockState.count_added + " nuevos")
+    return total_nodes
+}
+
+func lock_is_ident_char(ch: String) -> Bool {
+    let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    for i in 0..chars.len() {
+        when chars[i] == ch { return true }
+    }
+    return false
+}
+
+func lock_replace_word(src, old_w, new_w: String) -> String {
+    let n = src.len()
+    let m = old_w.len()
+    when m == 0 || m > n { return src }
+
+    mut out = ""
+    mut i = 0
+    for step in 0..n {
+        when i >= n { break }
+        mut matched = false
+        when i + m <= n {
+            matched = true
+            for j in 0..m {
+                let idx = i + j
+                when src[idx] != old_w[j] {
+                    matched = false
+                    break
+                }
+            }
+            when matched {
+                when i > 0 {
+                    when lock_is_ident_char(src[i - 1]) { matched = false }
+                }
+                when i + m < n {
+                    when lock_is_ident_char(src[i + m]) { matched = false }
+                }
+            }
+        }
+        when {
+            matched -> {
+                out = out + new_w
+                i = i + m
+            }
+            _ -> {
+                out = out + src[i]
+                i = i + 1
+            }
+        }
+    }
+    return out
+}
+
+pub action lock_status(lock_path: String) {
+    print("=== EVON PROJECT STATUS ===")
+    when access(lock_path, 0) != 0 {
+        print("[!] No se encontro " + lock_path + " en este directorio.")
+        return
+    }
+
+    let content = fs_native.read_file(lock_path, 131072)
+    let proj = lock_extract_quoted_after(content, "project ")
+    print("Proyecto: " + proj)
+
+    mut n_files = 0
+    mut n_nodes = 0
+    mut n_renames = 0
+    mut line = ""
+    for ch in content {
+        when {
+            ch == "\n" -> {
+                when lock_str_contains(line, "file \"") { n_files = n_files + 1 }
+                when lock_str_contains(line, "node \"") { n_nodes = n_nodes + 1 }
+                when lock_str_contains(line, "alias_from: \"") { n_renames = n_renames + 1 }
+                line = ""
+            }
+            _ -> { line = line + ch }
+        }
+    }
+
+    print("Grafo (.evon/nodes.lock): " + n_files + " archivos | " + n_nodes + " nodos | " + n_renames + " renombres pendientes")
+
+    when {
+        access(".evon/state.axm", 0) == 0 -> {
+            let magic = fs_native.read_file(".evon/state.axm", 4)
+            when {
+                magic == "EVON" -> { print("Estado binario (.evon/state.axm): OK (cabecera EVON valida)") }
+                _ -> { print("Estado binario (.evon/state.axm): formato desconocido") }
+            }
+        }
+        _ -> { print("Estado binario (.evon/state.axm): sin estado persistido") }
+    }
+
+    when {
+        access(".evon/ledger.wal", 0) == 0 -> { print("Historial (.evon/ledger.wal): activo") }
+        _ -> { print("Historial (.evon/ledger.wal): vacio") }
+    }
+}
+
+pub action lock_fix(lock_path: String) {
+    when access(lock_path, 0) != 0 {
+        print("[ERROR] No se encontro " + lock_path)
+        return
+    }
+
+    let content = fs_native.read_file(lock_path, 131072)
+    let n = content.len()
+
+    // 1. Recolectar archivos del proyecto
+    mut files: List = []
+    mut line = ""
+    for ch in content {
+        when {
+            ch == "\n" -> {
+                when lock_str_contains(line, "file \"") {
+                    let fp = lock_extract_quoted_after(line, "file ")
+                    when fp != "" { files.push(fp) }
+                }
+                line = ""
+            }
+            _ -> { line = line + ch }
+        }
+    }
+
+    // 2. Buscar nodos con alias_from y actualizar referencias en todos los archivos
+    let needle = "node \""
+    let m = needle.len()
+    mut fixed_count = 0
+    mut i = 0
+    for step in 0..n {
+        when i + m > n { break }
+        mut ok = true
+        for j in 0..m {
+            let idx = i + j
+            when content[idx] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        when ok {
+            mut block_end = n
+            for k in i..n {
+                when content[k] == "}" {
+                    block_end = k + 1
+                    break
+                }
+            }
+            mut block = ""
+            for k in i..block_end {
+                block = block + content[k]
+            }
+            let old_sym = lock_extract_quoted_after(block, "alias_from: ")
+            let new_sym = lock_extract_quoted_after(block, "sym: ")
+            when old_sym != "" && new_sym != "" {
+                print("[EVON FIX] Actualizando referencias: " + old_sym + " -> " + new_sym)
+                for fi in 0..files.len() {
+                    let fp = files[fi]
+                    when access(fp, 0) == 0 {
+                        let fsrc = fs_native.read_file(fp, 524288)
+                        let updated = lock_replace_word(fsrc, old_sym, new_sym)
+                        when updated != fsrc {
+                            fs_native.write_file(fp, updated)
+                            print("  -> Actualizado: " + fp)
+                            fixed_count = fixed_count + 1
+                        }
+                    }
+                }
+            }
+            i = block_end
+            continue
+        }
+        i = i + 1
+    }
+
+    when {
+        fixed_count == 0 -> { print("[EVON FIX] No hay referencias pendientes por reparar.") }
+        _ -> { print("[OK] Referencias reparadas en " + fixed_count + " archivo(s).") }
+    }
 }

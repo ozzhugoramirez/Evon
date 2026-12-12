@@ -7,7 +7,7 @@ pub func lex_is_space(ch: String) -> Bool =>
 
 pub func lex_is_symbol(ch: String) -> Bool {
     when ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "[" || ch == "]" { return true }
-    when ch == ":" || ch == "," || ch == "." || ch == "=" || ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "<" || ch == ">" || ch == "!" || ch == "&" || ch == "|" {
+    when ch == ":" || ch == "," || ch == "." || ch == "=" || ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "%" || ch == "<" || ch == ">" || ch == "!" || ch == "&" || ch == "|" {
         return true
     }
     return false
@@ -92,6 +92,15 @@ pub func lex_tokenize(src: String) -> List {
             }
             i = i + 1
             continue
+        }
+
+        // Punto decimal dentro de un numero (ej: 3.14) sin interferir con rangos (0..10)
+        when ch == "." && buf != "" && i + 1 < n {
+            when token.tok_is_digit(buf[0]) && token.tok_is_digit(src[i + 1]) {
+                buf = buf + ch
+                i = i + 1
+                continue
+            }
         }
 
         when lex_is_symbol(ch) {

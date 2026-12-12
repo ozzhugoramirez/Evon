@@ -8,15 +8,38 @@ pub func ll_header() -> String {
     h = h + "declare ptr @realloc(ptr, i64)\n"
     h = h + "declare i64 @strlen(ptr)\n"
     h = h + "declare i32 @strcmp(ptr, ptr)\n"
+    h = h + "declare i32 @memcmp(ptr, ptr, i64)\n"
     h = h + "declare void @exit(i32)\n"
+    h = h + "declare ptr @fopen(ptr, ptr)\n"
+    h = h + "declare i32 @fclose(ptr)\n"
+    h = h + "declare i64 @fread(ptr, i64, i64, ptr)\n"
+    h = h + "declare i64 @fwrite(ptr, i64, i64, ptr)\n"
+    h = h + "declare i32 @fprintf(ptr, ptr, ...)\n"
+    h = h + "declare i32 @fscanf(ptr, ptr, ...)\n"
+    h = h + "declare i32 @system(ptr)\n"
     h = h + "%evon.list = type { i64, ptr }\n"
     h = h + "@.fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n"
     h = h + "@.fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n"
     h = h + "@.fmt_raw_i64 = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n"
+    h = h + "@.fmt_f64 = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\"\n"
+    h = h + "@.fmt_raw_f64 = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n"
     h = h + "@.fmt_concat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n"
     h = h + "@.evon_empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n"
     h = h + "@.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n"
     h = h + "@.str_false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n"
+    h = h + "@.evon_mode_rb = private unnamed_addr constant [3 x i8] c\"rb\\00\"\n"
+    h = h + "@.evon_mode_wb = private unnamed_addr constant [3 x i8] c\"wb\\00\"\n"
+    h = h + "@.evon_mode_a = private unnamed_addr constant [2 x i8] c\"a\\00\"\n"
+    h = h + "@.evon_magic = private unnamed_addr constant [4 x i8] c\"EVON\"\n"
+    h = h + "@.evon_axm_path = private unnamed_addr constant [16 x i8] c\".evon/state.axm\\00\"\n"
+    h = h + "@.evon_wal_path = private unnamed_addr constant [17 x i8] c\".evon/ledger.wal\\00\"\n"
+    h = h + "@.evon_mkdir = private unnamed_addr constant [15 x i8] c\"mkdir -p .evon\\00\"\n"
+    h = h + "@.fmt_wal_ok = private unnamed_addr constant [20 x i8] c\"[COMMIT] %s = %lld\\0A\\00\"\n"
+    h = h + "@.fmt_wal_rb = private unnamed_addr constant [22 x i8] c\"[ROLLBACK] %s = %lld\\0A\\00\"\n"
+    h = h + "@.fmt_wal_ok_f64 = private unnamed_addr constant [18 x i8] c\"[COMMIT] %s = %g\\0A\\00\"\n"
+    h = h + "@.fmt_wal_rb_f64 = private unnamed_addr constant [20 x i8] c\"[ROLLBACK] %s = %g\\0A\\00\"\n"
+    h = h + "@.fmt_wal_ok_str = private unnamed_addr constant [18 x i8] c\"[COMMIT] %s = %s\\0A\\00\"\n"
+    h = h + "@.fmt_wal_rb_str = private unnamed_addr constant [20 x i8] c\"[ROLLBACK] %s = %s\\0A\\00\"\n"
     h = h + "@__evon_argc = global i32 0\n"
     h = h + "@__evon_argv = global ptr null\n\n"
     h = h + "define i64 @evon_argc() {\n"
@@ -46,6 +69,7 @@ pub func ll_header() -> String {
 
 pub func ll_zero(ll_type: String) -> String {
     when ll_type == "ptr" { return "null" }
+    when ll_type == "double" { return "0.0" }
     when ll_type.len() > 0 {
         when ll_type[0] == "%" { return "zeroinitializer" }
     }
@@ -195,11 +219,26 @@ pub func ll_binop_i64(dst_reg, op, lhs, rhs: String) -> String {
     when op == "-" { llvm_op = "sub" }
     when op == "*" { llvm_op = "mul" }
     when op == "/" { llvm_op = "sdiv" }
+    when op == "%" { llvm_op = "srem" }
     return "  " + dst_reg + " = " + llvm_op + " i64 " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_binop_f64(dst_reg, op, lhs, rhs: String) -> String {
+    mut llvm_op = "fadd"
+    when op == "-" { llvm_op = "fsub" }
+    when op == "*" { llvm_op = "fmul" }
+    when op == "/" { llvm_op = "fdiv" }
+    return "  " + dst_reg + " = " + llvm_op + " double " + lhs + ", " + rhs + "\n"
 }
 
 pub func ll_neg_i64(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = sub i64 0, " + val_expr + "\n"
+
+pub func ll_neg_f64(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = fsub double 0.0, " + val_expr + "\n"
+
+pub func ll_sitofp_i64_f64(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = sitofp i64 " + val_expr + " to double\n"
 
 pub func ll_not_i1(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = xor i1 " + val_expr + ", 1\n"
@@ -218,6 +257,16 @@ pub func ll_cmp_typed(dst_reg, ll_type, op, lhs, rhs: String) -> String {
     when op == "<=" { pred = "sle" }
     when op == ">=" { pred = "sge" }
     return "  " + dst_reg + " = icmp " + pred + " " + ll_type + " " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_cmp_f64(dst_reg, op, lhs, rhs: String) -> String {
+    mut pred = "oeq"
+    when op == "!=" { pred = "one" }
+    when op == "<" { pred = "olt" }
+    when op == ">" { pred = "ogt" }
+    when op == "<=" { pred = "ole" }
+    when op == ">=" { pred = "oge" }
+    return "  " + dst_reg + " = fcmp " + pred + " double " + lhs + ", " + rhs + "\n"
 }
 
 pub func ll_cmp_i64(dst_reg, op, lhs, rhs: String) -> String =>
@@ -239,6 +288,15 @@ pub func ll_i64_to_str(dst_reg, val_reg: String) -> String {
     out = out + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr " + dst_reg + ", i64 32, ptr @.fmt_raw_i64, i64 " + val_reg + ")\n"
     return out
 }
+
+pub func ll_f64_to_str(dst_reg, val_reg: String) -> String {
+    mut out = "  " + dst_reg + " = call ptr @malloc(i64 32)\n"
+    out = out + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr " + dst_reg + ", i64 32, ptr @.fmt_raw_f64, double " + val_reg + ")\n"
+    return out
+}
+
+pub func ll_bool_to_str(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = select i1 " + val_reg + ", ptr @.str_true, ptr @.str_false\n"
 
 pub func ll_str_concat(dst_reg, lhs, rhs, pfx: String) -> String {
     let l1 = pfx + "_l1"
@@ -280,6 +338,9 @@ pub func ll_print_str(str_global: String) -> String =>
 pub func ll_print_i64(val_reg: String) -> String =>
     "  call i32 (ptr, ...) @printf(ptr @.fmt_i64, i64 " + val_reg + ")\n"
 
+pub func ll_print_f64(val_reg: String) -> String =>
+    "  call i32 (ptr, ...) @printf(ptr @.fmt_f64, double " + val_reg + ")\n"
+
 pub func ll_print_bool(val_reg, pfx: String) -> String {
     let sel = pfx + "_bsel"
     mut out = "  " + sel + " = select i1 " + val_reg + ", ptr @.str_true, ptr @.str_false\n"
@@ -289,7 +350,68 @@ pub func ll_print_bool(val_reg, pfx: String) -> String {
 
 pub func ll_rule_fail(msg_global: String) -> String {
     mut out = "  call i32 (ptr, ...) @printf(ptr @.fmt_str, ptr " + msg_global + ")\n"
-    out = out + "  call void @exit(i32 1)\n"
-    out = out + "  unreachable\n"
+    out = out + "  ret i1 0\n"
+    return out
+}
+
+pub func ll_wal_append_i64(is_commit: Bool, key_global, val_reg, pfx: String) -> String {
+    let f = "%" + pfx + "_wf"
+    let ok = "%" + pfx + "_wok"
+    let wlbl = pfx + "_wdo"
+    let dlbl = pfx + "_wdone"
+    mut fmt = "@.fmt_wal_rb"
+    when is_commit { fmt = "@.fmt_wal_ok" }
+
+    mut out = "  call i32 @system(ptr @.evon_mkdir)\n"
+    out = out + "  " + f + " = call ptr @fopen(ptr @.evon_wal_path, ptr @.evon_mode_a)\n"
+    out = out + "  " + ok + " = icmp ne ptr " + f + ", null\n"
+    out = out + "  br i1 " + ok + ", label %" + wlbl + ", label %" + dlbl + "\n"
+    out = out + wlbl + ":\n"
+    out = out + "  call i32 (ptr, ptr, ...) @fprintf(ptr " + f + ", ptr " + fmt + ", ptr " + key_global + ", i64 " + val_reg + ")\n"
+    out = out + "  call i32 @fclose(ptr " + f + ")\n"
+    out = out + "  br label %" + dlbl + "\n"
+    out = out + dlbl + ":\n"
+    return out
+}
+
+pub func ll_wal_append_f64(is_commit: Bool, key_global, val_reg, pfx: String) -> String {
+    let f = "%" + pfx + "_wf"
+    let ok = "%" + pfx + "_wok"
+    let wlbl = pfx + "_wdo"
+    let dlbl = pfx + "_wdone"
+    mut fmt = "@.fmt_wal_rb_f64"
+    when is_commit { fmt = "@.fmt_wal_ok_f64" }
+
+    mut out = "  call i32 @system(ptr @.evon_mkdir)\n"
+    out = out + "  " + f + " = call ptr @fopen(ptr @.evon_wal_path, ptr @.evon_mode_a)\n"
+    out = out + "  " + ok + " = icmp ne ptr " + f + ", null\n"
+    out = out + "  br i1 " + ok + ", label %" + wlbl + ", label %" + dlbl + "\n"
+    out = out + wlbl + ":\n"
+    out = out + "  call i32 (ptr, ptr, ...) @fprintf(ptr " + f + ", ptr " + fmt + ", ptr " + key_global + ", double " + val_reg + ")\n"
+    out = out + "  call i32 @fclose(ptr " + f + ")\n"
+    out = out + "  br label %" + dlbl + "\n"
+    out = out + dlbl + ":\n"
+    return out
+}
+
+pub func ll_wal_append_bool(is_commit: Bool, key_global, val_reg, pfx: String) -> String {
+    let sel = "%" + pfx + "_bs"
+    let f = "%" + pfx + "_wf"
+    let ok = "%" + pfx + "_wok"
+    let wlbl = pfx + "_wdo"
+    let dlbl = pfx + "_wdone"
+    mut fmt = "@.fmt_wal_rb_str"
+    when is_commit { fmt = "@.fmt_wal_ok_str" }
+
+    mut out = "  " + sel + " = select i1 " + val_reg + ", ptr @.str_true, ptr @.str_false\n"
+    out = out + "  call i32 @system(ptr @.evon_mkdir)\n"
+    out = out + "  " + f + " = call ptr @fopen(ptr @.evon_wal_path, ptr @.evon_mode_a)\n"
+    out = out + "  " + ok + " = icmp ne ptr " + f + ", null\n"
+    out = out + "  br i1 " + ok + ", label %" + wlbl + ", label %" + dlbl + "\n"
+    out = out + wlbl + ":\n"
+    out = out + "  call i32 (ptr, ptr, ...) @fprintf(ptr " + f + ", ptr " + fmt + ", ptr " + key_global + ", ptr " + sel + ")\n"
+    out = out + "  call i32 @fclose(ptr " + f + ")\n"
+    out = out + "  br label %" + dlbl + "\n"
+    out = out + dlbl + ":\n"
     return out
 }

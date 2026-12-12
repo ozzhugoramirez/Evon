@@ -10,20 +10,53 @@ start {
 
     when {
         n_args < 2 -> {
-            print("=== EVON SELF-HOSTING COMPILER (evon_self) ===")
+            print("=== EVON SELF-HOSTING COMPILER (evon) ===")
             print("Uso:")
-            print("  evon_self build <archivo.evon> [-o <binario>]")
-            print("  evon_self run <archivo.evon>")
-            print("  evon_self --version")
+            print("  evon new <proyecto>")
+            print("  evon run [archivo.evon]        (por defecto: main.evon)")
+            print("  evon build <archivo.evon> [-o <binario>]")
+            print("  evon status")
+            print("  evon fix")
+            print("  evon --version")
         }
         cmd == "--version" || cmd == "-v" -> {
-            print("evon_self 0.5.0 (Self-Hosted LLVM Native Compiler)")
+            print("evon 0.6.0 (Self-Hosted LLVM Native Compiler)")
+        }
+        cmd == "new" -> {
+            let proj = argv(2)
+            when {
+                proj == "" -> {
+                    print("[ERROR] Indica el nombre del proyecto. Ej: evon new mi_app")
+                }
+                _ -> {
+                    system("mkdir -p " + proj + "/.evon")
+                    mut tpl = "use Studio\n\n"
+                    tpl = tpl + "start {\n"
+                    tpl = tpl + "    print(\"Si puedes imaginarlo, puedes programarlo.\")\n"
+                    tpl = tpl + "}\n"
+                    fs_native.write_file(proj + "/main.evon", tpl)
+
+                    mut init_lock = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
+                    init_lock = init_lock + "project \"" + proj + "\"\n"
+                    fs_native.write_file(proj + "/.evon/nodes.lock", init_lock)
+
+                    print("[OK] Proyecto '" + proj + "' creado.")
+                    print("Ejecuta:")
+                    print("  cd " + proj + " && evon run")
+                }
+            }
+        }
+        cmd == "status" -> {
+            lock.lock_status(".evon/nodes.lock")
+        }
+        cmd == "fix" -> {
+            lock.lock_fix(".evon/nodes.lock")
         }
         cmd == "build" -> {
             let input_file = argv(2)
             when {
                 input_file == "" -> {
-                    print("[ERROR] Falta el archivo de entrada. Ej: evon_self build main.evon -o app")
+                    print("[ERROR] Falta el archivo de entrada. Ej: evon build main.evon -o app")
                 }
                 _ -> {
                     mut out_bin = "./app_evon"
@@ -42,22 +75,15 @@ start {
             }
         }
         cmd == "run" -> {
-            let input_file = argv(2)
-            when {
-                input_file == "" -> {
-                    print("[ERROR] Falta el archivo de entrada. Ej: evon_self run programa.evon")
-                }
-                _ -> {
-                    let rc = build.build_file(input_file, ".evon_run.ll", "./.evon_run_bin")
-                    when rc == 0 {
-                        system("./.evon_run_bin")
-                    }
-                }
+            mut input_file = argv(2)
+            when input_file == "" {
+                input_file = "main.evon"
             }
+            build.run_cached(input_file)
         }
         _ -> {
             print("[ERROR] Comando desconocido: " + cmd)
-            print("Usa: evon_self build <archivo.evon> [-o <binario>] | evon_self run <archivo.evon>")
+            print("Usa: evon new | evon run | evon build | evon status | evon fix")
         }
     }
 }

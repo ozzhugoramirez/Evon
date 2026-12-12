@@ -1,8 +1,8 @@
 module build
 
 use fs_native
-use memory.lock
 use compiler.token
+use memory.lock
 use compiler.lexer
 use compiler.parser
 
@@ -14,7 +14,7 @@ state BuildGraph {
     mut visited: String = ""
 }
 
-func str_contains(haystack: String, needle: String) -> Bool {
+func str_contains(haystack, needle: String) -> Bool {
     let n = haystack.len()
     let m = needle.len()
     when m == 0 || m > n { return false }
@@ -39,6 +39,10 @@ action resolve_recursive(file_path: String) -> String {
     when src.len() == 0 { return "" }
 
     let toks = lexer.lex_tokenize(src)
+    when !str_contains(file_path, "/.evon/lib/std/") {
+        lock.lock_index_source(file_path, src, toks)
+    }
+
     let n = toks.len()
     mut merged_deps = ""
 
@@ -52,8 +56,8 @@ action resolve_recursive(file_path: String) -> String {
                     mut k = i + 2
                     for step in 0..8 {
                         when k + 1 < n {
-                            when token.tok_val(toks[k]) == "." && token.tok_id_str(toks[k + 1]) == "44" {
-                                true -> {
+                            when {
+                                token.tok_val(toks[k]) == "." && token.tok_id_str(toks[k + 1]) == "44" -> {
                                     mod_path = mod_path + "/" + token.tok_val(toks[k + 1])
                                     k = k + 2
                                 }
@@ -73,7 +77,6 @@ action resolve_recursive(file_path: String) -> String {
                         when access(dep_file, 0) == 0 {
                             let dep_code = resolve_recursive(dep_file)
                             when dep_code.len() > 0 {
-                                print("[evon_self] Modulo enlazado: " + dep_file)
                                 merged_deps = merged_deps + dep_code + "\n"
                             }
                         }
@@ -86,15 +89,19 @@ action resolve_recursive(file_path: String) -> String {
     return merged_deps + src
 }
 
-pub action build_file(entrada: String, ir_path: String, bin_path: String) -> I32 {
-    let nodos = lock.lock_verify(".evon/nodes.lock")
-    when nodos == 0 {
-        print("[evon_self] Continuando sin grafo previo...")
-    }
+pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
+    lock.lock_begin(".evon/nodes.lock")
 
     print("[evon_self] Leyendo: " + entrada)
     BuildGraph.visited = "|" + entrada + "|"
     let full_src = resolve_recursive(entrada)
+
+    when full_src.len() == 0 {
+        print("[ERROR] Archivo no encontrado o vacio: " + entrada)
+        return 1
+    }
+
+    lock.lock_commit(".evon/nodes.lock")
 
     let tokens = lexer.lex_tokenize(full_src)
     print("[evon_self] Tokens generados: " + tokens.len())
@@ -104,9 +111,55 @@ pub action build_file(entrada: String, ir_path: String, bin_path: String) -> I32
     print("[evon_self] LLVM IR guardado en: " + ir_path)
 
     let rc = system("clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path)
-    when rc == 0 {
-        true -> { print("[evon_self] Binario nativo creado: " + bin_path) }
+    when {
+        rc == 0 -> { print("[evon_self] Binario nativo creado: " + bin_path) }
         _ -> { print("[evon_self] Error al enlazar con clang") }
+    }
+    return rc
+}
+
+pub action run_cached(entrada: String) -> I32 {
+    lock.lock_begin(".evon/nodes.lock")
+
+    BuildGraph.visited = "|" + entrada + "|"
+    let full_src = resolve_recursive(entrada)
+
+    when full_src.len() == 0 {
+        print("[ERROR] Archivo no encontrado o vacio: " + entrada)
+        return 1
+    }
+
+    let src_hash = lock.lock_hash(entrada + "|" + full_src)
+    let cache_bin = ".evon/cache/run.bin"
+    let cache_hash = ".evon/cache/run.hash"
+    let cache_ir = ".evon/cache/run.ll"
+
+    when access(cache_bin, 0) == 0 && access(cache_hash, 0) == 0 {
+        let saved_hash = fs_native.read_file(cache_hash, 128)
+        when saved_hash == src_hash {
+            return system("./" + cache_bin)
+        }
+    }
+
+    lock.lock_commit(".evon/nodes.lock")
+
+    let tokens = lexer.lex_tokenize(full_src)
+    let ir_code = parser.parse_compile_tokens(tokens)
+
+    system("mkdir -p .evon/cache")
+    fs_native.write_file(cache_ir, ir_code)
+
+    let rc = system("clang -O2 -Wno-override-module " + cache_ir + " -o " + cache_bin)
+    system("rm -f " + cache_ir)
+
+    when {
+        rc == 0 -> {
+            fs_native.write_file(cache_hash, src_hash)
+            return system("./" + cache_bin)
+        }
+        _ -> {
+            print("[evon_self] Error al enlazar con clang")
+        }
     }
     return rc
 }

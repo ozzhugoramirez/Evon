@@ -1,6 +1,7 @@
 module lock
 
 use fs_native
+use Studio
 
 extern func system(cmd: String) -> I32
 extern func access(path: String, mode: I64) -> I32

@@ -1,0 +1,10 @@
+[package]
+name = "helloword"
+version = "0.1.0"
+entry = "main.evon"
+output = "helloword"
+
+[dependencies]
+
+[permissions]
+allow = []

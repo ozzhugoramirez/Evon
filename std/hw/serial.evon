@@ -1,0 +1,20 @@
+module serial
+
+extern func open(path: String, flags: I32) -> I32
+extern func read(fd: I32, buf: String, count: I64) -> I64
+extern func write(fd: I32, buf: String, count: I64) -> I64
+extern func close(fd: I32) -> I32
+extern func calloc(count, size: I64) -> String
+
+// O_RDWR = 2 en macOS y Linux
+pub func serial_open(port: String) -> I32 => open(port, 2)
+
+pub func serial_write(fd: I32, msg: String) -> I64 => write(fd, msg, msg.len())
+
+pub func serial_read(fd: I32, max_bytes: I64) -> String {
+    let buf = calloc(max_bytes + 1, 1)
+    read(fd, buf, max_bytes)
+    return buf
+}
+
+pub func serial_close(fd: I32) -> I32 => close(fd)

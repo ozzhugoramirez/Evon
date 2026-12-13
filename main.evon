@@ -5,6 +5,7 @@ use cli.build
 extern func system(cmd: String) -> I32
 
 start {
+    let evon_version = "0.6.0"
     let n_args = argc()
     let cmd = argv(1)
 
@@ -13,14 +14,27 @@ start {
             print("=== EVON SELF-HOSTING COMPILER (evon) ===")
             print("Uso:")
             print("  evon new <proyecto>")
-            print("  evon run [archivo.evon]        (por defecto: main.evon)")
-            print("  evon build <archivo.evon> [-o <binario>]")
+            print("  evon run [archivo.evon]        (por defecto: evon.toml o main.evon)")
+            print("  evon build [archivo.evon] [-o <binario>]")
+            print("  evon std <lock|restore>")
             print("  evon status")
             print("  evon fix")
+            print("  evon upgrade")
             print("  evon --version")
         }
         cmd == "--version" || cmd == "-v" -> {
-            print("evon 0.6.0 (Self-Hosted LLVM Native Compiler)")
+            print("evon " + evon_version + " (Self-Hosted LLVM Native Compiler)")
+        }
+        cmd == "upgrade" -> {
+            build.evon_upgrade(evon_version)
+        }
+        cmd == "std" -> {
+            let sub = argv(2)
+            when {
+                sub == "lock" -> { build.std_lock() }
+                sub == "restore" -> { build.std_restore() }
+                _ -> { print("Uso: evon std lock | evon std restore") }
+            }
         }
         cmd == "new" -> {
             let proj = argv(2)
@@ -30,9 +44,23 @@ start {
                 }
                 _ -> {
                     system("mkdir -p " + proj + "/.evon")
+
+                    mut toml = "[package]\n"
+                    toml = toml + "name = \"" + proj + "\"\n"
+                    toml = toml + "version = \"0.1.0\"\n"
+                    toml = toml + "entry = \"main.evon\"\n"
+                    toml = toml + "output = \"" + proj + "\"\n\n"
+                    toml = toml + "[dependencies]\n\n"
+                    toml = toml + "[permissions]\n"
+                    toml = toml + "allow = []\n"
+                    fs_native.write_file(proj + "/evon.toml", toml)
+
                     mut tpl = "use Studio\n\n"
+                    tpl = tpl + "func calc(x: I64) -> I64 => (x * 3) + 1\n\n"
                     tpl = tpl + "start {\n"
-                    tpl = tpl + "    print(\"Si puedes imaginarlo, puedes programarlo.\")\n"
+                    tpl = tpl + "    let val = calc(14)\n"
+                    tpl = tpl + "    print(\"[\" + val + \"] Si puedes imaginarlo, puedes programarlo.\")\n"
+                    tpl = tpl + "    return 0\n"
                     tpl = tpl + "}\n"
                     fs_native.write_file(proj + "/main.evon", tpl)
 
@@ -40,9 +68,10 @@ start {
                     init_lock = init_lock + "project \"" + proj + "\"\n"
                     fs_native.write_file(proj + "/.evon/nodes.lock", init_lock)
 
-                    print("[OK] Proyecto '" + proj + "' creado.")
+                    print("[OK] Proyecto '" + proj + "' creado con evon.toml.")
                     print("Ejecuta:")
                     print("  cd " + proj + " && evon run")
+                    print("  cd " + proj + " && evon build")
                 }
             }
         }
@@ -54,22 +83,23 @@ start {
         }
         cmd == "build" -> {
             let input_file = argv(2)
+            let flag = argv(3)
+            let custom_out = argv(4)
+
+            print("=== EVON SELF-HOSTING COMPILER ===")
             when {
-                input_file == "" -> {
-                    print("[ERROR] Falta el archivo de entrada. Ej: evon build main.evon -o app")
+                input_file != "" && flag == "-o" && custom_out != "" -> {
+                    let ir_file = custom_out + ".ll"
+                    let rc = build.build_file(input_file, ir_file, custom_out)
+                    when rc == 0 {
+                        print("[OK] Compilacion exitosa: " + custom_out)
+                    }
                 }
                 _ -> {
-                    mut out_bin = "./app_evon"
-                    let flag = argv(3)
-                    let custom_out = argv(4)
-                    when flag == "-o" && custom_out != "" {
-                        out_bin = custom_out
-                    }
-                    let ir_file = out_bin + ".ll"
-                    print("=== EVON SELF-HOSTING COMPILER ===")
-                    let rc = build.build_file(input_file, ir_file, out_bin)
+                    let rc = build.build_project(input_file)
                     when rc == 0 {
-                        print("[OK] Compilacion exitosa: " + out_bin)
+                        let out_name = build.toml_get_output()
+                        print("[OK] Compilacion exitosa: build/" + out_name)
                     }
                 }
             }
@@ -77,13 +107,13 @@ start {
         cmd == "run" -> {
             mut input_file = argv(2)
             when input_file == "" {
-                input_file = "main.evon"
+                input_file = build.toml_get_entry()
             }
             build.run_cached(input_file)
         }
         _ -> {
             print("[ERROR] Comando desconocido: " + cmd)
-            print("Usa: evon new | evon run | evon build | evon status | evon fix")
+            print("Usa: evon new | evon run | evon build | evon std | evon status | evon fix | evon upgrade")
         }
     }
 }

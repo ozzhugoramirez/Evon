@@ -1,0 +1,40 @@
+module str
+
+pub func str_is_empty(s: String) -> Bool => s.len() == 0
+
+pub func str_contains(haystack, needle: String) -> Bool {
+    let n = haystack.len()
+    let m = needle.len()
+    when m == 0 || m > n { return false }
+    let limit = n - m + 1
+    for i in 0..limit {
+        mut ok = true
+        for j in 0..m {
+            let idx = i + j
+            when haystack[idx] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        when ok { return true }
+    }
+    return false
+}
+
+pub func str_starts_with(s, prefix: String) -> Bool {
+    let n = s.len()
+    let m = prefix.len()
+    when m > n { return false }
+    for i in 0..m {
+        when s[i] != prefix[i] { return false }
+    }
+    return true
+}
+
+pub func str_repeat(s: String, times: I64) -> String {
+    mut out = ""
+    for i in 0..times {
+        out = out + s
+    }
+    return out
+}

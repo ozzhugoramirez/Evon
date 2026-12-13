@@ -1,0 +1,35 @@
+module fs
+
+extern func access(path: String, mode: I64) -> I32
+extern func remove(path: String) -> I32
+extern func calloc(count, size: I64) -> String
+extern func fputs(text, file: String) -> I32
+
+pub func fs_exists(path: String) -> Bool => access(path, 0) == 0
+
+pub func fs_mkdir(path: String) -> I32 => system("mkdir -p " + path)
+
+pub func fs_delete(path: String) -> Bool => remove(path) == 0
+
+pub func fs_read(path: String, max_bytes: I64) -> String {
+    when !fs_exists(path) { return "" }
+    let f = fopen(path, "rb")
+    let buf = calloc(max_bytes + 1, 1)
+    fread(buf, 1, max_bytes, f)
+    fclose(f)
+    return buf
+}
+
+pub func fs_write(path, content: String) -> Bool {
+    let f = fopen(path, "wb")
+    fputs(content, f)
+    fclose(f)
+    return true
+}
+
+pub func fs_append(path, content: String) -> Bool {
+    let f = fopen(path, "ab")
+    fputs(content, f)
+    fclose(f)
+    return true
+}

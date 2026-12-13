@@ -1,0 +1,27 @@
+pub func from_string(text: String) -> Result {
+    return __native("bytes.from_string", text)
+}
+
+pub func to_string(buf: List) -> Result {
+    return __native("bytes.to_string", buf)
+}
+
+pub func len(buf: List) -> I64 {
+    return __native("bytes.len", buf)
+}
+
+pub func get(buf: List, idx: I64) -> Result {
+    return __native("bytes.get", buf, idx)
+}
+
+pub func slice(buf: List, start: I64, end: I64) -> Result {
+    return __native("bytes.slice", buf, start, end)
+}
+
+pub func concat(a: List, b: List) -> Result {
+    return __native("bytes.concat", a, b)
+}
+
+pub func push(buf: List, b: I64) -> Result {
+    return __native("bytes.push", buf, b)
+}

@@ -1,0 +1,19 @@
+module sys
+
+extern func getenv(name: String) -> String
+extern func sleep(seconds: I32) -> I32
+extern func time(tloc: I64) -> I64
+
+pub func sys_exec(cmd: String) -> I32 => system(cmd)
+
+pub func sys_env(name: String) -> String => getenv(name)
+
+pub func sys_sleep(secs: I32) {
+    sleep(secs)
+}
+
+pub func sys_unix_time() -> I64 => time(0)
+
+pub func sys_argc() -> I64 => argc()
+
+pub func sys_argv(idx: I64) -> String => argv(idx)

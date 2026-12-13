@@ -1,0 +1,12 @@
+module math
+
+extern func sqrt(x: F64) -> F64
+extern func sin(x: F64) -> F64
+extern func cos(x: F64) -> F64
+extern func pow(base, exp: F64) -> F64
+extern func fabs(x: F64) -> F64
+
+pub func pi() -> F64 => 3.141592653589793
+pub func e() -> F64 => 2.718281828459045
+pub func abs_f64(x: F64) -> F64 => fabs(x)
+pub func es_par(n: I64) -> Bool => (n % 2) == 0

@@ -1,0 +1,17 @@
+module net
+
+pub func http_get(url: String) -> Result {
+    return __native("net.http_get", url)
+}
+
+pub func http_post(url: String, content_type: String, body: String) -> Result {
+    return __native("net.http_post", url, content_type, body)
+}
+
+pub func tcp_request(addr: String, payload: String) -> Result {
+    return __native("net.tcp_request", addr, payload)
+}
+
+pub func udp_send(addr: String, payload: String) -> Result {
+    return __native("net.udp_send", addr, payload)
+}

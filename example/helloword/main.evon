@@ -1,0 +1,9 @@
+use Studio
+
+func calc(x: I64) -> I64 => (x * 3) + 1
+
+start {
+    let val = calc(14)
+    print("[" + val + "] Si puedes imaginarlo, puedes programarlo.")
+    return 0
+}

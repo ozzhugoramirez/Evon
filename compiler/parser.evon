@@ -3,6 +3,8 @@ module parser
 use compiler.token
 use compiler.codegen_llvm
 
+extern func puts(s: String) -> I32
+
 state ParserState {
     mut reg_counter: I64 = 0
     mut str_counter: I64 = 0
@@ -13,6 +15,7 @@ state ParserState {
     mut loop_step_lbl: String = ""
     mut loop_end_lbl: String = ""
     mut fn_sigs: String = ""
+    mut known_fns: String = ""
     mut state_fields: String = ""
     mut struct_defs: String = ""
     mut struct_field_idx: String = ""
@@ -33,6 +36,17 @@ action emit_ir(line: String) {
 action next_label(prefix: String) -> String {
     ParserState.lbl_counter = ParserState.lbl_counter + 1
     return prefix + "." + ParserState.lbl_counter
+}
+
+action report_undef_fn(fn_name: String) {
+    puts("[evon_self / ERROR] Funcion no definida: '" + fn_name + "'")
+    when fn_name == "print" || fn_name == "println" || fn_name == "input" {
+        puts("  -> Sugerencia: agrega 'use Studio' al inicio de tu archivo.")
+    }
+    when fn_name != "print" && fn_name != "println" && fn_name != "input" {
+        puts("  -> Verifica el nombre o si falta importar su libreria con 'use <modulo>'.")
+    }
+    exit(1)
 }
 
 action emit_rules_check() -> String {
@@ -298,7 +312,7 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
     }
 
-    // Operador pipe: lhs >> fn  o  lhs >> fn(arg2, ...)  o  lhs >> print
+    // Operador pipe: lhs >> fn  o  lhs >> fn(arg2, ...)  o  lhs >> mod.fn
     mut pipe_pos = -1
     mut pipe_depth = 0
     for pk in start_idx..end_idx {
@@ -318,25 +332,15 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
 
         mut rhs_s = pipe_pos + 1
         when rhs_s + 2 < end_idx {
-            when token.tok_val(tokens[rhs_s]) == "Studio" && token.tok_val(tokens[rhs_s + 1]) == "." {
+            when token.tok_id_str(tokens[rhs_s]) == "44" && token.tok_val(tokens[rhs_s + 1]) == "." {
                 rhs_s = rhs_s + 2
             }
         }
 
         let target_fn = token.tok_val(tokens[rhs_s])
 
-        when target_fn == "print" {
-            when {
-                lhs_ty == "ptr" -> { emit_ir(codegen_llvm.ll_print_str(lhs_val)) }
-                lhs_ty == "double" -> { emit_ir(codegen_llvm.ll_print_f64(lhs_val)) }
-                lhs_ty == "i1" -> {
-                    ParserState.reg_counter = ParserState.reg_counter + 1
-                    let pfx = "%pb" + ParserState.reg_counter
-                    emit_ir(codegen_llvm.ll_print_bool(lhs_val, pfx))
-                }
-                _ -> { emit_ir(codegen_llvm.ll_print_i64(lhs_val)) }
-            }
-            return "void:"
+        when lookup_table(ParserState.known_fns, target_fn, "") == "" {
+            report_undef_fn(target_fn)
         }
 
         mut args_ir = lhs_ty + " " + lhs_val
@@ -759,6 +763,10 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
             when fn_name == "argc" { fn_name = "evon_argc" }
             when fn_name == "argv" { fn_name = "evon_argv" }
 
+            when lookup_table(ParserState.known_fns, fn_name, "") == "" {
+                report_undef_fn(fn_name)
+            }
+
             mut args_ir = ""
             mut arg_count = 0
 
@@ -839,7 +847,7 @@ func is_stmt_boundary(tokens: List, j, range_end: I64) -> Bool {
     when idj == "10" || idj == "11" || idj == "12" || idj == "14" || idj == "15" || idj == "21" || idj == "30" || idj == "32" {
         return true
     }
-    when vj == "print" || vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "Studio" || vj == "struct" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" {
+    when vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "struct" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" {
         return true
     }
     when idj == "44" {
@@ -1947,54 +1955,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        // Studio.print(...) -> redirige a print(...)
-        when id == "44" && val == "Studio" && i + 2 < range_end {
-            when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 2]) == "print" {
-                i = i + 2
-                continue
-            }
-        }
-
-        when id == "44" && val == "print" {
-            when i + 2 < range_end {
-                when token.tok_val(tokens[i + 1]) == "(" {
-                    let start_j = i + 2
-                    mut p_depth = 1
-                    mut close_p = start_j
-                    for j in start_j..range_end {
-                        when token.tok_id_str(tokens[j]) == "43" { continue }
-                        let vj = token.tok_val(tokens[j])
-                        when vj == "(" { p_depth = p_depth + 1 }
-                        when vj == ")" {
-                            p_depth = p_depth - 1
-                            when p_depth == 0 {
-                                close_p = j
-                                break
-                            }
-                        }
-                    }
-
-                    let ev = parse_eval_expr(tokens, start_j, close_p, var_names, var_ptrs, var_types)
-                    let ev_kind = token.tok_id_str(ev)
-                    let ev_val = token.tok_val(ev)
-
-                    when {
-                        ev_kind == "ptr" -> { emit_ir(codegen_llvm.ll_print_str(ev_val)) }
-                        ev_kind == "double" -> { emit_ir(codegen_llvm.ll_print_f64(ev_val)) }
-                        ev_kind == "i1" -> {
-                            ParserState.reg_counter = ParserState.reg_counter + 1
-                            let pfx = "%pb" + ParserState.reg_counter
-                            emit_ir(codegen_llvm.ll_print_bool(ev_val, pfx))
-                        }
-                        _ -> { emit_ir(codegen_llvm.ll_print_i64(ev_val)) }
-                    }
-
-                    i = close_p + 1
-                    continue
-                }
-            }
-        }
-
         when id == "44" {
             mut lp_pos = -1
             when i + 1 < range_end {
@@ -2061,7 +2021,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        // Sentencia pipe suelta: 10 >> doble >> print
+        // Sentencia pipe suelta: 10 >> doble >> Studio.print
         let pipe_end = scan_expr_end(tokens, i, range_end)
         when pipe_end > i + 1 {
             mut has_pipe = false
@@ -2090,7 +2050,8 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.current_ret_type = "i64"
     ParserState.loop_step_lbl = ""
     ParserState.loop_end_lbl = ""
-    ParserState.fn_sigs = "|printf:i32|snprintf:i32|malloc:ptr|realloc:ptr|strlen:i64|strcmp:i32|memcmp:i32|fopen:ptr|fclose:i32|fread:i64|fwrite:i64|fprintf:i32|fscanf:i32|system:i32|evon_argc:i64|evon_argv:ptr|"
+    ParserState.fn_sigs = "|printf:i32|snprintf:i32|malloc:ptr|realloc:ptr|strlen:i64|strcmp:i32|memcmp:i32|fopen:ptr|fclose:i32|fread:i64|fwrite:i64|fprintf:i32|fscanf:i32|system:i32|exit:void|evon_argc:i64|evon_argv:ptr|"
+    ParserState.known_fns = "|printf:1|snprintf:1|malloc:1|realloc:1|strlen:1|strcmp:1|memcmp:1|fopen:1|fclose:1|fread:1|fwrite:1|fprintf:1|fscanf:1|system:1|exit:1|evon_argc:1|evon_argv:1|"
     ParserState.state_fields = ""
     ParserState.struct_defs = ""
     ParserState.struct_field_idx = ""
@@ -2099,6 +2060,18 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.globals_out = codegen_llvm.ll_header()
     ParserState.funcs_out = ""
     ParserState.body_out = codegen_llvm.ll_main_open()
+
+    // Pre-escaneo de funciones declaradas para validar llamadas antes de LLVM
+    for k in 0..tokens.len() {
+        let tk_id = token.tok_id_str(tokens[k])
+        let tk_val = token.tok_val(tokens[k])
+        when (tk_id == "12" || (tk_id != "43" && tk_val == "action")) && k + 1 < tokens.len() {
+            let fn_nm = token.tok_val(tokens[k + 1])
+            when lookup_table(ParserState.known_fns, fn_nm, "") == "" {
+                ParserState.known_fns = ParserState.known_fns + "|" + fn_nm + ":1|"
+            }
+        }
+    }
 
     mut empty_names: List = []
     mut empty_ptrs: List = []

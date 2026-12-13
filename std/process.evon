@@ -1,0 +1,5 @@
+module process
+
+pub func exec(cmd: String, args: List) -> Result {
+    return __native("process.run", cmd, args)
+}

@@ -1,4 +1,5 @@
 module lexer
+use Studio
 
 use compiler.token
 

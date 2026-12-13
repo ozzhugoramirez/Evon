@@ -9,8 +9,12 @@ programa_prueba
 .evon/build/
 .evon/nodes.lock
 
+dist
+ 
 # macOS y editores
 .DS_Store
 *.swp
 *.swo
-*~
+*~dist/
+evon.ll
+.evon/cache/

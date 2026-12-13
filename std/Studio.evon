@@ -1,0 +1,27 @@
+module Studio
+
+extern func calloc(count: I64, size: I64) -> String
+extern func read(fd: I64, buf: String, count: I64) -> I64
+extern func write(fd: I64, buf: String, count: I64) -> I64
+extern func puts(s: String) -> I32
+
+pub func write_raw(texto: String) => write(1, texto, texto.len())
+pub func print(texto: String) => puts(texto)
+pub func println(texto: String) => puts(texto)
+
+pub func input(prompt: String) -> String {
+    write(1, prompt, prompt.len())
+    let buf = calloc(1, 256)
+    read(0, buf, 255)
+    mut out = ""
+    for ch in buf {
+        when ch == "\n" || ch == "\r" { break }
+        out = out + ch
+    }
+    return out
+}
+
+pub func clear() {
+    let seq = "\033[2J\033[H"
+    write(1, seq, seq.len())
+}

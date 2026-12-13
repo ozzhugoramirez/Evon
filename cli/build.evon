@@ -1,5 +1,6 @@
 module build
 
+use Studio
 use fs_native
 use compiler.token
 use memory.lock
@@ -33,10 +34,153 @@ func str_contains(haystack, needle: String) -> Bool {
     return false
 }
 
-action resolve_recursive(file_path: String) -> String {
+func str_trim_nl(s: String) -> String {
+    mut out = ""
+    for ch in s {
+        when ch != "\n" && ch != "\r" && ch != " " {
+            out = out + ch
+        }
+    }
+    return out
+}
+
+pub action toml_get_entry() -> String {
+    when access("evon.toml", 0) != 0 { return "main.evon" }
+    let src = fs_native.read_file("evon.toml", 65536)
+    let entry = lock.lock_extract_quoted_after(src, "entry = ")
+    when entry != "" { return entry }
+    return "main.evon"
+}
+
+pub action toml_get_output() -> String {
+    when access("evon.toml", 0) != 0 { return "app_evon" }
+    let src = fs_native.read_file("evon.toml", 65536)
+    let out_name = lock.lock_extract_quoted_after(src, "output = ")
+    when out_name != "" { return out_name }
+    let pkg_name = lock.lock_extract_quoted_after(src, "name = ")
+    when pkg_name != "" { return pkg_name }
+    return "app_evon"
+}
+
+pub action std_lock() -> I32 {
+    let home = getenv("HOME")
+    let std_dir = home + "/.evon/lib/std"
+    let lock_path = home + "/.evon/lib/std.lock"
+    let tmp_list = "/tmp/evon_std_list.txt"
+
+    system("cd " + std_dir + " && find . -type f -name '*.evon' | sed 's|^\\./||' | sort > " + tmp_list)
+    let raw_list = fs_native.read_file(tmp_list, 65536)
+    system("rm -f " + tmp_list)
+
+    mut out = "// std.lock — Manifiesto de integridad oficial (generado por evon_self)\n"
+    mut line = ""
+    mut count = 0
+
+    for ch in raw_list {
+        when {
+            ch == "\n" || ch == "\r" -> {
+                when line.len() > 0 {
+                    let full_p = std_dir + "/" + line
+                    let src = fs_native.read_file(full_p, 524288)
+                    let h = lock.lock_hash(src)
+                    out = out + "|" + line + ":" + h + "|\n"
+                    count = count + 1
+                    line = ""
+                }
+            }
+            _ -> { line = line + ch }
+        }
+    }
+    when line.len() > 0 {
+        let full_p = std_dir + "/" + line
+        let src = fs_native.read_file(full_p, 524288)
+        let h = lock.lock_hash(src)
+        out = out + "|" + line + ":" + h + "|\n"
+        count = count + 1
+    }
+
+    system("chmod u+w " + lock_path + " 2>/dev/null || true")
+    fs_native.write_file(lock_path, out)
+    print("[STD] Manifiesto generado: " + lock_path + " (" + count + " modulos)")
+    return 0
+}
+
+pub action std_restore() -> I32 {
+    let home = getenv("HOME")
+    let std_dir = home + "/.evon/lib/std"
+    let backup_dir = home + "/.evon/lib/.std_backup"
+    let lock_path = home + "/.evon/lib/std.lock"
+
+    when access(backup_dir, 0) != 0 {
+        print("[ERROR] No se encontro respaldo oficial en " + backup_dir)
+        print("  -> Ejecuta 'make install-std' dentro del repositorio evon_self.")
+        return 1
+    }
+
+    system("chmod -R u+w " + std_dir + " " + lock_path + " 2>/dev/null || true")
+    system("rm -rf " + std_dir + " && mkdir -p " + std_dir + " && cp -r " + backup_dir + "/* " + std_dir + "/")
+    std_lock()
+    system("chmod -R a-w " + std_dir + " " + lock_path)
+    print("[OK] Libreria estandar restaurada y protegida en solo lectura.")
+    return 0
+}
+
+pub action evon_upgrade(current_ver: String) -> I32 {
+    let home = getenv("HOME")
+    let evon_dir = home + "/.evon"
+    let base_url = "https://github.com/ozzhugoramirez/Evon/releases/latest/download"
+    let tmp_ver = "/tmp/evon_latest.txt"
+
+    print("[UPGRADE] Consultando ultima version oficial de Evon...")
+    let rc_fetch = system("curl -fsSL '" + base_url + "/latest.txt' -o " + tmp_ver + " 2>/dev/null")
+    when rc_fetch != 0 || access(tmp_ver, 0) != 0 {
+        print("[ERROR] No se pudo conectar al servidor de actualizaciones.")
+        print("  -> Verifica tu conexion o publica un release en github.com/ozzhugoramirez/Evon.")
+        return 1
+    }
+
+    let remote_ver = str_trim_nl(fs_native.read_file(tmp_ver, 64))
+    system("rm -f " + tmp_ver)
+
+    when remote_ver == "" || remote_ver == current_ver {
+        print("[OK] Ya tenes la ultima version instalada (" + current_ver + ").")
+        return 0
+    }
+
+    print("[UPGRADE] Nueva version encontrada: " + remote_ver + " (actual: " + current_ver + ")")
+    let rc_inst = system("curl -fsSL '" + base_url + "/install.sh' | sh")
+    when rc_inst == 0 {
+        fs_native.write_file(evon_dir + "/VERSION", remote_ver + "\n")
+        print("[OK] Evon actualizado a la version " + remote_ver)
+    }
+    return rc_inst
+}
+
+action verify_std_integrity(rel_path, src: String) {
+    let home = getenv("HOME")
+    let lock_path = home + "/.evon/lib/std.lock"
+    when access(lock_path, 0) != 0 { return }
+
+    let lock_data = fs_native.read_file(lock_path, 65536)
+    let actual_hash = lock.lock_hash(src)
+    let expected_entry = "|" + rel_path + ":" + actual_hash + "|"
+
+    when !str_contains(lock_data, expected_entry) {
+        print("[IMMUNE SYSTEM / SECURITY] Integridad comprometida en libreria estandar: " + rel_path)
+        print("  -> El archivo fue modificado o no pertenece a la distribucion oficial.")
+        print("  -> Ejecuta 'evon std restore' para restaurar la libreria oficial.")
+        exit(1)
+    }
+}
+
+action resolve_recursive(file_path, std_rel: String) -> String {
     when access(file_path, 0) != 0 { return "" }
     let src = fs_native.read_file(file_path, 524288)
     when src.len() == 0 { return "" }
+
+    when std_rel != "" {
+        verify_std_integrity(std_rel, src)
+    }
 
     let toks = lexer.lex_tokenize(src)
     when !str_contains(file_path, "/.evon/lib/std/") {
@@ -70,12 +214,14 @@ action resolve_recursive(file_path: String) -> String {
                     when !str_contains(BuildGraph.visited, key) {
                         BuildGraph.visited = BuildGraph.visited + key
                         mut dep_file = mod_path + ".evon"
+                        mut dep_std_rel = ""
                         when access(dep_file, 0) != 0 {
                             let home = getenv("HOME")
                             dep_file = home + "/.evon/lib/std/" + mod_path + ".evon"
+                            dep_std_rel = mod_path + ".evon"
                         }
                         when access(dep_file, 0) == 0 {
-                            let dep_code = resolve_recursive(dep_file)
+                            let dep_code = resolve_recursive(dep_file, dep_std_rel)
                             when dep_code.len() > 0 {
                                 merged_deps = merged_deps + dep_code + "\n"
                             }
@@ -89,12 +235,12 @@ action resolve_recursive(file_path: String) -> String {
     return merged_deps + src
 }
 
-pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
+action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 {
     lock.lock_begin(".evon/nodes.lock")
 
     print("[evon_self] Leyendo: " + entrada)
     BuildGraph.visited = "|" + entrada + "|"
-    let full_src = resolve_recursive(entrada)
+    let full_src = resolve_recursive(entrada, "")
 
     when full_src.len() == 0 {
         print("[ERROR] Archivo no encontrado o vacio: " + entrada)
@@ -108,9 +254,15 @@ pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
 
     let ir_code = parser.parse_compile_tokens(tokens)
     fs_native.write_file(ir_path, ir_code)
-    print("[evon_self] LLVM IR guardado en: " + ir_path)
+    when keep_ir {
+        print("[evon_self] LLVM IR guardado en: " + ir_path)
+    }
 
     let rc = system("clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path)
+    when !keep_ir {
+        system("rm -f " + ir_path)
+    }
+
     when {
         rc == 0 -> { print("[evon_self] Binario nativo creado: " + bin_path) }
         _ -> { print("[evon_self] Error al enlazar con clang") }
@@ -118,11 +270,28 @@ pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
     return rc
 }
 
+pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
+    return compile_internal(entrada, ir_path, bin_path, true)
+}
+
+pub action build_project(custom_entry: String) -> I32 {
+    mut entry = custom_entry
+    when entry == "" {
+        entry = toml_get_entry()
+    }
+    let out_name = toml_get_output()
+    let bin_path = "build/" + out_name
+    let tmp_ir = ".evon/cache/build.ll"
+
+    system("mkdir -p build .evon/cache")
+    return compile_internal(entry, tmp_ir, bin_path, false)
+}
+
 pub action run_cached(entrada: String) -> I32 {
     lock.lock_begin(".evon/nodes.lock")
 
     BuildGraph.visited = "|" + entrada + "|"
-    let full_src = resolve_recursive(entrada)
+    let full_src = resolve_recursive(entrada, "")
 
     when full_src.len() == 0 {
         print("[ERROR] Archivo no encontrado o vacio: " + entrada)

@@ -1,18 +1,30 @@
-.PHONY: build bootstrap run clean install-path
+.PHONY: build install-std bootstrap run clean install-path
 
 EVON_DIR    := $(HOME)/.evon
 BIN_DIR     := $(EVON_DIR)/bin
 STD_LIB     := $(EVON_DIR)/lib/std
+STD_BACKUP  := $(EVON_DIR)/lib/.std_backup
+STD_LOCK    := $(EVON_DIR)/lib/std.lock
 BINARY_NAME := evon
 ENTRY_FILE  := main.evon
 
 build:
 	@echo "[BUILD] Compiling self-hosted compiler ($(BINARY_NAME))..."
 	$(BINARY_NAME) build $(ENTRY_FILE) -o ./$(BINARY_NAME)
-	@mkdir -p $(BIN_DIR) $(STD_LIB)
-	@if [ -d "std" ]; then cp -r std/* $(STD_LIB)/; fi
+	@mkdir -p $(BIN_DIR)
 	@install -m 755 ./$(BINARY_NAME) $(BIN_DIR)/$(BINARY_NAME)
+	@$(MAKE) install-std
 	@echo "[OK] Installed $(BIN_DIR)/$(BINARY_NAME)"
+
+install-std:
+	@echo "[STD] Installing and locking official standard library..."
+	@chmod -R u+w $(STD_LIB) $(STD_BACKUP) $(STD_LOCK) 2>/dev/null || true
+	@rm -rf $(STD_LIB) $(STD_BACKUP)
+	@mkdir -p $(STD_LIB) $(STD_BACKUP)
+	@if [ -d "std" ]; then cp -r std/* $(STD_LIB)/ && cp -r std/* $(STD_BACKUP)/; fi
+	@$(BIN_DIR)/$(BINARY_NAME) std lock
+	@chmod -R a-w $(STD_LIB) $(STD_BACKUP) $(STD_LOCK)
+	@echo "[OK] Standard library locked (read-only) at $(STD_LIB)"
 
 bootstrap:
 	@echo "[BOOTSTRAP] Stage 1 -> Stage 2..."

@@ -1,6 +1,7 @@
 module lock
 
 use fs_native
+use compiler.token
 use Studio
 
 extern func system(cmd: String) -> I32

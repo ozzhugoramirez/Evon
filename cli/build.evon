@@ -338,7 +338,7 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
         }
     }
 
-    return merged_deps + src
+    return merged_deps + "\n__evon_file \"" + file_path + "\"\n" + src + "\n"
 }
 
 action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 {
@@ -437,4 +437,84 @@ pub action run_cached(entrada: String) -> I32 {
         }
     }
     return rc
+}
+
+pub action run_tests(target_dir: String) -> I32 {
+    mut dir = target_dir
+    when dir == "" { dir = "tests" }
+
+    when access(dir, 0) != 0 {
+        print("[ERROR] No se encontro la carpeta de pruebas: " + dir)
+        return 1
+    }
+
+    print("=== EVON TEST SUITE (" + dir + ") ===")
+    let tmp_pass = "/tmp/evon_test_pass.txt"
+    let tmp_fail = "/tmp/evon_test_fail.txt"
+    let tmp_bin = "/tmp/evon_t_bin"
+
+    system("ls -1 " + dir + "/pass_*.evon 2>/dev/null | sort > " + tmp_pass)
+    system("ls -1 " + dir + "/fail_*.evon 2>/dev/null | sort > " + tmp_fail)
+
+    let pass_list = fs_native.read_file(tmp_pass, 65536)
+    let fail_list = fs_native.read_file(tmp_fail, 65536)
+    system("rm -f " + tmp_pass + " " + tmp_fail)
+
+    mut passed = 0
+    mut failed = 0
+
+    // 1. Pruebas positivas (deben compilar y salir con codigo 0)
+    mut line = ""
+    for ch in pass_list {
+        when {
+            ch == "\n" || ch == "\r" -> {
+                when line.len() > 0 {
+                    system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
+                    let rc = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1 && " + tmp_bin + " >/dev/null 2>&1")
+                    when {
+                        rc == 0 -> {
+                            print("  [PASS] " + line)
+                            passed = passed + 1
+                        }
+                        _ -> {
+                            print("  [FAIL] " + line + " (se esperaba exito)")
+                            failed = failed + 1
+                        }
+                    }
+                    line = ""
+                }
+            }
+            _ -> { line = line + ch }
+        }
+    }
+
+    // 2. Pruebas negativas (deben fallar al compilar)
+    line = ""
+    for ch in fail_list {
+        when {
+            ch == "\n" || ch == "\r" -> {
+                when line.len() > 0 {
+                    system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
+                    let rc = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1")
+                    when {
+                        rc != 0 -> {
+                            print("  [PASS] " + line + " (rechazado correctamente)")
+                            passed = passed + 1
+                        }
+                        _ -> {
+                            print("  [FAIL] " + line + " (se esperaba error de compilacion)")
+                            failed = failed + 1
+                        }
+                    }
+                    line = ""
+                }
+            }
+            _ -> { line = line + ch }
+        }
+    }
+
+    system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
+    print("=== RESUMEN: " + passed + " pasaron | " + failed + " fallaron ===")
+    when failed > 0 { return 1 }
+    return 0
 }

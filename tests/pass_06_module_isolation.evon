@@ -1,0 +1,7 @@
+use tests.mod_helper.calc_pkg
+
+start {
+    let r = calc_pkg.triple(14)
+    when r != 42 { return 1 }
+    return 0
+}

@@ -1,0 +1,15 @@
+use Studio
+enum Estado { Pendiente Pagado }
+struct Item { precio: Decimal }
+state Caja { mut saldo: Decimal = 100.00d }
+rule NoNeg { deny Caja.saldo < 0.00d }
+start {
+    let s = 0.1d + 0.2d
+    let it = Item(precio: 50.00d)
+    let st: Estado = Estado.Pagado
+    Caja.saldo = Caja.saldo - 200.00d
+    when s != 0.3000d || it.precio != 50.00d || st != Estado.Pagado || Caja.saldo != 100.00d {
+        return 1
+    }
+    return 0
+}

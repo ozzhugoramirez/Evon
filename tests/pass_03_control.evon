@@ -1,0 +1,15 @@
+use Studio
+start {
+    mut sum = 0
+    for i in 1..=5 {
+        when i == 3 { continue }
+        sum = sum + i
+    }
+    mut acc = 0
+    for {
+        acc = acc + 1
+        when acc == 4 { break }
+    }
+    when sum != 12 || acc != 4 { return 1 }
+    return 0
+}

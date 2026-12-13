@@ -23,6 +23,8 @@ pub func ll_header() -> String {
     h = h + "@.fmt_raw_i64 = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n"
     h = h + "@.fmt_f64 = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\"\n"
     h = h + "@.fmt_raw_f64 = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n"
+    h = h + "@.fmt_dec = private unnamed_addr constant [12 x i8] c\"%lld.%04lld\\00\"\n"
+    h = h + "@.fmt_dec_neg = private unnamed_addr constant [13 x i8] c\"-%lld.%04lld\\00\"\n"
     h = h + "@.fmt_concat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n"
     h = h + "@.evon_empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n"
     h = h + "@.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n"
@@ -63,6 +65,18 @@ pub func ll_header() -> String {
     h = h + "  ret ptr %arg\n"
     h = h + "oob:\n"
     h = h + "  ret ptr @.evon_empty\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_dec_to_str(i64 %v) {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 48)\n"
+    h = h + "  %is_neg = icmp slt i64 %v, 0\n"
+    h = h + "  %neg_v = sub i64 0, %v\n"
+    h = h + "  %av = select i1 %is_neg, i64 %neg_v, i64 %v\n"
+    h = h + "  %whole = sdiv i64 %av, 10000\n"
+    h = h + "  %frac = srem i64 %av, 10000\n"
+    h = h + "  %fmt = select i1 %is_neg, ptr @.fmt_dec_neg, ptr @.fmt_dec\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 48, ptr %fmt, i64 %whole, i64 %frac)\n"
+    h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
     return h
 }
@@ -222,6 +236,30 @@ pub func ll_binop_i64(dst_reg, op, lhs, rhs: String) -> String {
     when op == "%" { llvm_op = "srem" }
     return "  " + dst_reg + " = " + llvm_op + " i64 " + lhs + ", " + rhs + "\n"
 }
+
+pub func ll_binop_dec(dst_reg, op, lhs, rhs, pfx: String) -> String {
+    when op == "+" { return "  " + dst_reg + " = add i64 " + lhs + ", " + rhs + "\n" }
+    when op == "-" { return "  " + dst_reg + " = sub i64 " + lhs + ", " + rhs + "\n" }
+    when op == "*" {
+        let tmp = pfx + "_dm"
+        mut out = "  " + tmp + " = mul i64 " + lhs + ", " + rhs + "\n"
+        out = out + "  " + dst_reg + " = sdiv i64 " + tmp + ", 10000\n"
+        return out
+    }
+    when op == "/" {
+        let tmp = pfx + "_dd"
+        mut out = "  " + tmp + " = mul i64 " + lhs + ", 10000\n"
+        out = out + "  " + dst_reg + " = sdiv i64 " + tmp + ", " + rhs + "\n"
+        return out
+    }
+    return "  " + dst_reg + " = srem i64 " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_i64_to_dec(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = mul i64 " + val_expr + ", 10000\n"
+
+pub func ll_dec_to_str(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_dec_to_str(i64 " + val_reg + ")\n"
 
 pub func ll_binop_f64(dst_reg, op, lhs, rhs: String) -> String {
     mut llvm_op = "fadd"

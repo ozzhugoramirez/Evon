@@ -5,7 +5,7 @@ use cli.build
 extern func system(cmd: String) -> I32
 
 start {
-    let evon_version = "0.6.0"
+    let evon_version = "0.7.0"
     let n_args = argc()
     let cmd = argv(1)
 
@@ -14,6 +14,8 @@ start {
             print("=== EVON SELF-HOSTING COMPILER (evon) ===")
             print("Uso:")
             print("  evon new <proyecto>")
+            print("  evon new --lib <libreria>")
+            print("  evon install [paquete]         (sin args: instala libreria local en ~/.evon/lib/pkg/)")
             print("  evon run [archivo.evon]        (por defecto: evon.toml o main.evon)")
             print("  evon build [archivo.evon] [-o <binario>]")
             print("  evon std <lock|restore>")
@@ -28,6 +30,10 @@ start {
         cmd == "upgrade" -> {
             build.evon_upgrade(evon_version)
         }
+        cmd == "install" -> {
+            let pkg_arg = argv(2)
+            build.install_pkg(pkg_arg)
+        }
         cmd == "std" -> {
             let sub = argv(2)
             when {
@@ -37,12 +43,49 @@ start {
             }
         }
         cmd == "new" -> {
-            let proj = argv(2)
+            let arg2 = argv(2)
+            let arg3 = argv(3)
             when {
-                proj == "" -> {
-                    print("[ERROR] Indica el nombre del proyecto. Ej: evon new mi_app")
+                arg2 == "--lib" && arg3 != "" -> {
+                    let lib_name = arg3
+                    system("mkdir -p " + lib_name + "/.evon")
+
+                    mut toml = "[package]\n"
+                    toml = toml + "name = \"" + lib_name + "\"\n"
+                    toml = toml + "version = \"0.1.0\"\n"
+                    toml = toml + "kind = \"lib\"\n"
+                    toml = toml + "entry = \"mod.evon\"\n\n"
+                    toml = toml + "[capabilities]\n"
+                    toml = toml + "requires = []\n"
+                    fs_native.write_file(lib_name + "/evon.toml", toml)
+
+                    mut mod_tpl = "module " + lib_name + "\n\n"
+                    mod_tpl = mod_tpl + "pub func double(x: I64) -> I64 => x * 2\n"
+                    fs_native.write_file(lib_name + "/mod.evon", mod_tpl)
+
+                    mut test_tpl = "use Studio\n"
+                    test_tpl = test_tpl + "use mod\n\n"
+                    test_tpl = test_tpl + "start {\n"
+                    test_tpl = test_tpl + "    let r = mod.double(21)\n"
+                    test_tpl = test_tpl + "    print(\"[TEST " + lib_name + "] resultado: \" + r)\n"
+                    test_tpl = test_tpl + "    return 0\n"
+                    test_tpl = test_tpl + "}\n"
+                    fs_native.write_file(lib_name + "/test.evon", test_tpl)
+
+                    mut init_lock = "// nodes.lock — Indice estructural de libreria (generado por evon_self)\n"
+                    init_lock = init_lock + "project \"" + lib_name + "\"\n"
+                    fs_native.write_file(lib_name + "/.evon/nodes.lock", init_lock)
+
+                    print("[OK] Libreria '" + lib_name + "' creada.")
+                    print("Ejecuta:")
+                    print("  cd " + lib_name + " && evon run test.evon")
+                    print("  cd " + lib_name + " && evon install")
+                }
+                arg2 == "" || arg2 == "--lib" -> {
+                    print("[ERROR] Indica el nombre. Ej: evon new mi_app  o  evon new --lib mi_lib")
                 }
                 _ -> {
+                    let proj = arg2
                     system("mkdir -p " + proj + "/.evon")
 
                     mut toml = "[package]\n"
@@ -50,9 +93,7 @@ start {
                     toml = toml + "version = \"0.1.0\"\n"
                     toml = toml + "entry = \"main.evon\"\n"
                     toml = toml + "output = \"" + proj + "\"\n\n"
-                    toml = toml + "[dependencies]\n\n"
-                    toml = toml + "[permissions]\n"
-                    toml = toml + "allow = []\n"
+                    toml = toml + "[dependencies]\n"
                     fs_native.write_file(proj + "/evon.toml", toml)
 
                     mut tpl = "use Studio\n\n"
@@ -113,7 +154,7 @@ start {
         }
         _ -> {
             print("[ERROR] Comando desconocido: " + cmd)
-            print("Usa: evon new | evon run | evon build | evon std | evon status | evon fix | evon upgrade")
+            print("Usa: evon new | evon install | evon run | evon build | evon std | evon status | evon fix | evon upgrade")
         }
     }
 }

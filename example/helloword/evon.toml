@@ -5,6 +5,3 @@ entry = "main.evon"
 output = "helloword"
 
 [dependencies]
-
-[permissions]
-allow = []

@@ -1,2 +1,22 @@
 // nodes.lock — Indice estructural del proyecto (generado por evon_self)
-project "helloword"
+project "evon_project"
+
+file "main.evon" {
+    hash: "evon:3194c112182ef46e"
+}
+
+pkg "mi_calc" {
+    hash: "evon:110aefec267de8e4"
+    allow: "fs"
+}
+
+node "evon-evon:0221dc62322c8c23" {
+    kind: 0x0204
+    code: "func"
+    sym: "calc"
+    file: "main.evon"
+    pub: false
+    hash: "evon:230b57eb2976884b"
+    body_hash: "evon:02315e3c1237930e"
+}
+

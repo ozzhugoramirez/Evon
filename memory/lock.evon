@@ -10,6 +10,7 @@ state LockState {
     mut project_name: String = "evon_project"
     mut old_records: String = ""
     mut new_files: String = ""
+    mut new_pkgs: String = ""
     mut new_nodes: String = ""
     mut matched_old_uuids: String = ""
     mut count_unchanged: I64 = 0
@@ -77,7 +78,7 @@ func lock_str_contains(haystack, needle: String) -> Bool {
     let n = haystack.len()
     let m = needle.len()
     when m == 0 || m > n { return false }
-    let limit = n - m + 1
+    let limit = (n - m) + 1
     for i in 0..limit {
         mut ok = true
         for j in 0..m {
@@ -97,7 +98,7 @@ pub func lock_extract_quoted_after(src, key: String) -> String {
     let m = key.len()
     when m == 0 || m > n { return "" }
 
-    let limit = n - m + 1
+    let limit = (n - m) + 1
     for i in 0..limit {
         mut matched = true
         for j in 0..m {
@@ -153,13 +154,37 @@ func lock_field(rec: String, target_idx: I64) -> String {
     return ""
 }
 
+func lock_format_caps(raw_caps: String) -> String {
+    when raw_caps == "" { return "none" }
+    mut out = ""
+    mut cur = ""
+    for ch in raw_caps {
+        when {
+            ch == "|" -> {
+                when cur != "" {
+                    when out != "" { out = out + ", " }
+                    out = out + cur
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+    when cur != "" {
+        when out != "" { out = out + ", " }
+        out = out + cur
+    }
+    when out == "" { return "none" }
+    return out
+}
+
 action lock_parse_old_nodes(content: String) {
     let n = content.len()
     let needle = "node \""
     let m = needle.len()
     when n < m { return }
 
-    let limit = n - m + 1
+    let limit = (n - m) + 1
     mut i = 0
     for step in 0..n {
         when i >= limit { break }
@@ -204,6 +229,7 @@ pub action lock_begin(lock_path: String) {
     LockState.project_name = "evon_project"
     LockState.old_records = ""
     LockState.new_files = ""
+    LockState.new_pkgs = ""
     LockState.new_nodes = ""
     LockState.matched_old_uuids = ""
     LockState.count_unchanged = 0
@@ -225,6 +251,12 @@ pub action lock_begin(lock_path: String) {
     let proj = lock_extract_quoted_after(content, "project ")
     when proj != "" { LockState.project_name = proj }
     lock_parse_old_nodes(content)
+}
+
+pub action lock_index_pkg(pkg_name, src, allowed_caps: String) {
+    let phash = lock_hash(src)
+    let clean_allow = lock_format_caps(allowed_caps)
+    LockState.new_pkgs = LockState.new_pkgs + pkg_name + "|" + phash + "|" + clean_allow + "\n"
 }
 
 func is_top_decl_kw(tok: String) -> Bool {
@@ -403,7 +435,29 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 2. Primera pasada: marcar todos los nodos que conservaron su nombre
+    // 2. Seccion de librerias de terceros (pkg) y sus permisos
+    mut pline = ""
+    mut total_pkgs = 0
+    for ch in LockState.new_pkgs {
+        when {
+            ch == "\n" -> {
+                when pline != "" {
+                    let pname = lock_field(pline, 0)
+                    let phash = lock_field(pline, 1)
+                    let pallow = lock_field(pline, 2)
+                    out = out + "pkg \"" + pname + "\" {\n"
+                    out = out + "    hash: \"" + phash + "\"\n"
+                    out = out + "    allow: \"" + pallow + "\"\n"
+                    out = out + "}\n\n"
+                    total_pkgs = total_pkgs + 1
+                    pline = ""
+                }
+            }
+            _ -> { pline = pline + ch }
+        }
+    }
+
+    // 3. Primera pasada: marcar todos los nodos que conservaron su nombre
     mut nline = ""
     for ch in LockState.new_nodes {
         when {
@@ -424,7 +478,7 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 3. Segunda pasada: clasificar UNCHANGED / MODIFIED / RENAMED / ADDED
+    // 4. Segunda pasada: clasificar UNCHANGED / MODIFIED / RENAMED / ADDED
     mut total_nodes = 0
     nline = ""
     for ch in LockState.new_nodes {
@@ -493,7 +547,7 @@ pub action lock_commit(lock_path: String) -> I64 {
     fs_native.write_file(lock_path, out)
 
     print("[IMMUNE SYSTEM / evon_self] Grafo actualizado: " + lock_path)
-    print("  - Archivos: " + total_files + " | Nodos: " + total_nodes)
+    print("  - Archivos: " + total_files + " | Nodos: " + total_nodes + " | Paquetes pkg: " + total_pkgs)
     print("  - Estado: " + LockState.count_unchanged + " sin cambios, " + LockState.count_modified + " modificados, " + LockState.count_renamed + " renombrados, " + LockState.count_added + " nuevos")
     return total_nodes
 }
@@ -560,13 +614,25 @@ pub action lock_status(lock_path: String) {
     print("Proyecto: " + proj)
 
     mut n_files = 0
+    mut n_pkgs = 0
     mut n_nodes = 0
     mut n_renames = 0
+    mut cur_pkg = ""
+    mut pkg_summary = ""
     mut line = ""
     for ch in content {
         when {
             ch == "\n" -> {
                 when lock_str_contains(line, "file \"") { n_files = n_files + 1 }
+                when lock_str_contains(line, "pkg \"") {
+                    n_pkgs = n_pkgs + 1
+                    cur_pkg = lock_extract_quoted_after(line, "pkg ")
+                }
+                when cur_pkg != "" && lock_str_contains(line, "allow: \"") {
+                    let allow_val = lock_extract_quoted_after(line, "allow: ")
+                    pkg_summary = pkg_summary + "  - " + cur_pkg + " (allow: " + allow_val + ")\n"
+                    cur_pkg = ""
+                }
                 when lock_str_contains(line, "node \"") { n_nodes = n_nodes + 1 }
                 when lock_str_contains(line, "alias_from: \"") { n_renames = n_renames + 1 }
                 line = ""
@@ -575,7 +641,11 @@ pub action lock_status(lock_path: String) {
         }
     }
 
-    print("Grafo (.evon/nodes.lock): " + n_files + " archivos | " + n_nodes + " nodos | " + n_renames + " renombres pendientes")
+    print("Grafo (.evon/nodes.lock): " + n_files + " archivos | " + n_nodes + " nodos | " + n_pkgs + " paquetes pkg | " + n_renames + " renombres pendientes")
+    when pkg_summary != "" {
+        print("Paquetes externos auditados:")
+        print(pkg_summary)
+    }
 
     when {
         access(".evon/state.axm", 0) == 0 -> {
@@ -603,7 +673,6 @@ pub action lock_fix(lock_path: String) {
     let content = fs_native.read_file(lock_path, 131072)
     let n = content.len()
 
-    // 1. Recolectar archivos del proyecto
     mut files: List = []
     mut line = ""
     for ch in content {
@@ -619,7 +688,6 @@ pub action lock_fix(lock_path: String) {
         }
     }
 
-    // 2. Buscar nodos con alias_from y actualizar referencias en todos los archivos
     let needle = "node \""
     let m = needle.len()
     mut fixed_count = 0

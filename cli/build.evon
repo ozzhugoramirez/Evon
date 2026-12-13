@@ -19,7 +19,7 @@ func str_contains(haystack, needle: String) -> Bool {
     let n = haystack.len()
     let m = needle.len()
     when m == 0 || m > n { return false }
-    let limit = n - m + 1
+    let limit = (n - m) + 1
     for i in 0..limit {
         mut ok = true
         for j in 0..m {
@@ -60,6 +60,32 @@ pub action toml_get_output() -> String {
     let pkg_name = lock.lock_extract_quoted_after(src, "name = ")
     when pkg_name != "" { return pkg_name }
     return "app_evon"
+}
+
+pub action install_pkg(target: String) -> I32 {
+    when target != "" {
+        print("[INSTALL] La instalacion remota de '" + target + "' se habilitara con el registro oficial (evon publish).")
+        print("  -> Para instalar una libreria local, ejecuta 'evon install' dentro de su carpeta.")
+        return 0
+    }
+    when access("evon.toml", 0) != 0 {
+        print("[ERROR] No se encontro evon.toml en este directorio.")
+        return 1
+    }
+    let src = fs_native.read_file("evon.toml", 65536)
+    let pkg_name = lock.lock_extract_quoted_after(src, "name = ")
+    when pkg_name == "" {
+        print("[ERROR] Falta 'name = \"...\"' en evon.toml.")
+        return 1
+    }
+    let home = getenv("HOME")
+    let dest = home + "/.evon/lib/pkg/" + pkg_name
+    system("mkdir -p " + dest)
+    system("cp -f evon.toml " + dest + "/")
+    system("cp -f *.evon " + dest + "/ 2>/dev/null || true")
+    print("[OK] Libreria '" + pkg_name + "' instalada localmente en " + dest)
+    print("  -> Ahora podes importarla desde cualquier proyecto con: use " + pkg_name)
+    return 0
 }
 
 pub action std_lock() -> I32 {
@@ -173,7 +199,43 @@ action verify_std_integrity(rel_path, src: String) {
     }
 }
 
-action resolve_recursive(file_path, std_rel: String) -> String {
+action sandbox_deny(pkg_name, cap: String) {
+    print("[SANDBOX VIOLATION] La libreria '" + pkg_name + "' intenta usar '" + cap + "' sin permiso.")
+    print("  -> Autorizalo explicitamente en el import: use " + pkg_name + " allow [" + cap + "]")
+    exit(1)
+}
+
+action verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
+    let n = toks.len()
+    for i in 0..n {
+        let id = token.tok_id_str(toks[i])
+        let v = token.tok_val(toks[i])
+        when id != "43" && v == "extern" {
+            when !str_contains(allowed_caps, "|ffi|") && !str_contains(allowed_caps, "|sys|") {
+                sandbox_deny(pkg_name, "ffi")
+            }
+        }
+        when id != "43" && v == "use" && i + 1 < n {
+            let dep = token.tok_val(toks[i + 1])
+            when dep == "fs" || dep == "fs_native" {
+                when !str_contains(allowed_caps, "|fs|") { sandbox_deny(pkg_name, "fs") }
+            }
+            when dep == "net" {
+                when !str_contains(allowed_caps, "|net|") { sandbox_deny(pkg_name, "net") }
+            }
+            when dep == "sys" || dep == "process" {
+                when !str_contains(allowed_caps, "|sys|") && !str_contains(allowed_caps, "|process|") {
+                    sandbox_deny(pkg_name, "sys")
+                }
+            }
+            when dep == "hw" {
+                when !str_contains(allowed_caps, "|hw|") { sandbox_deny(pkg_name, "hw") }
+            }
+        }
+    }
+}
+
+action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> String {
     when access(file_path, 0) != 0 { return "" }
     let src = fs_native.read_file(file_path, 524288)
     when src.len() == 0 { return "" }
@@ -183,7 +245,11 @@ action resolve_recursive(file_path, std_rel: String) -> String {
     }
 
     let toks = lexer.lex_tokenize(src)
-    when !str_contains(file_path, "/.evon/lib/std/") {
+    when pkg_name != "" {
+        verify_pkg_sandbox(pkg_name, pkg_allow, toks)
+        lock.lock_index_pkg(pkg_name, src, pkg_allow)
+    }
+    when !str_contains(file_path, "/.evon/lib/") {
         lock.lock_index_source(file_path, src, toks)
     }
 
@@ -210,18 +276,58 @@ action resolve_recursive(file_path, std_rel: String) -> String {
                         }
                     }
 
+                    mut dep_allow = ""
+                    when k + 1 < n {
+                        let t_allow = token.tok_val(toks[k])
+                        let t_lbrack = token.tok_val(toks[k + 1])
+                        when t_allow == "allow" && t_lbrack == "[" {
+                            let ak_start = k + 2
+                            for ak in ak_start..n {
+                                let av = token.tok_val(toks[ak])
+                                when av == "]" { break }
+                                when av != "," && av != "[" {
+                                    dep_allow = dep_allow + "|" + av + "|"
+                                }
+                            }
+                        }
+                    }
+
                     let key = "|" + mod_path + "|"
                     when !str_contains(BuildGraph.visited, key) {
                         BuildGraph.visited = BuildGraph.visited + key
+                        let home = getenv("HOME")
                         mut dep_file = mod_path + ".evon"
                         mut dep_std_rel = ""
+                        mut dep_pkg_name = ""
+                        mut dep_pkg_allow = ""
+
                         when access(dep_file, 0) != 0 {
-                            let home = getenv("HOME")
-                            dep_file = home + "/.evon/lib/std/" + mod_path + ".evon"
-                            dep_std_rel = mod_path + ".evon"
+                            let std_cand = home + "/.evon/lib/std/" + mod_path + ".evon"
+                            when {
+                                access(std_cand, 0) == 0 -> {
+                                    dep_file = std_cand
+                                    dep_std_rel = mod_path + ".evon"
+                                }
+                                _ -> {
+                                    let pkg_mod = home + "/.evon/lib/pkg/" + mod_path + "/mod.evon"
+                                    let pkg_single = home + "/.evon/lib/pkg/" + mod_path + ".evon"
+                                    when {
+                                        access(pkg_mod, 0) == 0 -> {
+                                            dep_file = pkg_mod
+                                            dep_pkg_name = mod_path
+                                            dep_pkg_allow = dep_allow
+                                        }
+                                        access(pkg_single, 0) == 0 -> {
+                                            dep_file = pkg_single
+                                            dep_pkg_name = mod_path
+                                            dep_pkg_allow = dep_allow
+                                        }
+                                    }
+                                }
+                            }
                         }
                         when access(dep_file, 0) == 0 {
-                            let dep_code = resolve_recursive(dep_file, dep_std_rel)
+                            let dep_code = resolve_recursive(dep_file, dep_std_rel, dep_pkg_name, dep_pkg_allow)
                             when dep_code.len() > 0 {
                                 merged_deps = merged_deps + dep_code + "\n"
                             }
@@ -240,7 +346,7 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
 
     print("[evon_self] Leyendo: " + entrada)
     BuildGraph.visited = "|" + entrada + "|"
-    let full_src = resolve_recursive(entrada, "")
+    let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
         print("[ERROR] Archivo no encontrado o vacio: " + entrada)
@@ -291,7 +397,7 @@ pub action run_cached(entrada: String) -> I32 {
     lock.lock_begin(".evon/nodes.lock")
 
     BuildGraph.visited = "|" + entrada + "|"
-    let full_src = resolve_recursive(entrada, "")
+    let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
         print("[ERROR] Archivo no encontrado o vacio: " + entrada)

@@ -79,7 +79,6 @@ action emit_rules_check() -> String {
 }
 
 action emit_axm_bin_functions() {
-    // Recorre ParserState.state_fields: |Estado.campo:tipo|...
     mut f_names: List = []
     mut f_types: List = []
     mut cur = ""
@@ -110,7 +109,6 @@ action emit_axm_bin_functions() {
 
     let n = f_names.len()
 
-    // 1. __evon_axm_save(): cabecera binaria EVON + version 1 + N + bloques de 16 bytes (meta_i64 + valor_8B)
     mut sv = "\ndefine void @__evon_axm_save() {\nentry:\n"
     sv = sv + "  call i32 @system(ptr @.evon_mkdir)\n"
     sv = sv + "  %f = call ptr @fopen(ptr @.evon_axm_path, ptr @.evon_mode_wb)\n"
@@ -155,7 +153,6 @@ action emit_axm_bin_functions() {
     sv = sv + "save_done:\n"
     sv = sv + "  ret void\n}\n"
 
-    // 2. __evon_axm_load(): valida magic EVON + cantidad de campos N y restaura los bloques binarios
     mut ld = "\ndefine void @__evon_axm_load() {\nentry:\n"
     ld = ld + "  %f = call ptr @fopen(ptr @.evon_axm_path, ptr @.evon_mode_rb)\n"
     ld = ld + "  %ok = icmp ne ptr %f, null\n"
@@ -312,7 +309,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
     }
 
-    // Operador pipe: lhs >> fn  o  lhs >> fn(arg2, ...)  o  lhs >> mod.fn
     mut pipe_pos = -1
     mut pipe_depth = 0
     for pk in start_idx..end_idx {
@@ -585,7 +581,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
     }
 
-    // Lectura de campo de state (MiEstado.campo) o struct (p.x)
     when span == 3 {
         let t_st = tokens[start_idx]
         let t_dt = tokens[start_idx + 1]
@@ -690,7 +685,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
     }
 
-    // Construccion de struct o llamada a funcion
     when span >= 3 {
         let t_fn = tokens[start_idx]
         let t_lp = tokens[start_idx + 1]
@@ -940,10 +934,26 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
         when id != "43" && val == "use" {
             mut cur_u = i + 2
-            for k in cur_u..range_end {
-                when {
-                    token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "." -> { cur_u = k + 2 }
-                    _ -> { break }
+            for step_u in 0..16 {
+                when cur_u + 1 < range_end {
+                    when {
+                        token.tok_id_str(tokens[cur_u]) != "43" && token.tok_val(tokens[cur_u]) == "." -> {
+                            cur_u = cur_u + 2
+                        }
+                        _ -> { break }
+                    }
+                }
+            }
+            when cur_u + 1 < range_end {
+                when token.tok_id_str(tokens[cur_u]) != "43" && token.tok_val(tokens[cur_u]) == "allow" && token.tok_val(tokens[cur_u + 1]) == "[" {
+                    mut close_a = cur_u + 2
+                    for k in close_a..range_end {
+                        when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "]" {
+                            close_a = k + 1
+                            break
+                        }
+                    }
+                    cur_u = close_a
                 }
             }
             i = cur_u
@@ -1002,7 +1012,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             continue
         }
 
-        // extern func (con soporte para parametros agrupados: calloc(count, size: I64))
         when id != "43" && val == "extern" && i + 2 < range_end {
             when token.tok_id_str(tokens[i + 1]) == "12" {
                 let fn_name = token.tok_val(tokens[i + 2])
@@ -1058,7 +1067,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        // Declaracion de struct: struct Nombre { campo: Tipo  mut otro: Tipo }
         when (id == "21" || (id != "43" && val == "struct")) && i + 2 < range_end {
             let st_name = token.tok_val(tokens[i + 1])
             let open_scan = i + 2
@@ -1104,7 +1112,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             continue
         }
 
-        // Declaracion de rule: rule Nombre { deny <cond> / require <cond> }
         when id != "43" && val == "rule" && i + 2 < range_end {
             let r_name = token.tok_val(tokens[i + 1])
             let open_scan = i + 2
@@ -1861,7 +1868,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        // Asignacion a campo de state (MiEstado.campo = ...) o struct (p.stock = ...)
         when id == "44" && i + 3 < range_end {
             when token.tok_val(tokens[i + 1]) == "." && token.tok_val(tokens[i + 3]) == "=" {
                 let fl_name = token.tok_val(tokens[i + 2])
@@ -2021,7 +2027,6 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        // Sentencia pipe suelta: 10 >> doble >> Studio.print
         let pipe_end = scan_expr_end(tokens, i, range_end)
         when pipe_end > i + 1 {
             mut has_pipe = false
@@ -2061,7 +2066,6 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.funcs_out = ""
     ParserState.body_out = codegen_llvm.ll_main_open()
 
-    // Pre-escaneo de funciones declaradas para validar llamadas antes de LLVM
     for k in 0..tokens.len() {
         let tk_id = token.tok_id_str(tokens[k])
         let tk_val = token.tok_val(tokens[k])

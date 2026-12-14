@@ -1,0 +1,9 @@
+use Studio
+
+start {
+    mut x = 10
+    let p: Ptr = &x
+    let v = *p
+    print(v)
+    return 0
+}

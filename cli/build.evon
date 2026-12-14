@@ -62,6 +62,12 @@ pub action toml_get_output() -> String {
     return "app_evon"
 }
 
+pub action toml_get_ldflags() -> String {
+    when access("evon.toml", 0) != 0 { return "" }
+    let src = fs_native.read_file("evon.toml", 65536)
+    return lock.lock_extract_quoted_after(src, "ldflags = ")
+}
+
 pub action install_pkg(target: String) -> I32 {
     when target != "" {
         print("[INSTALL] La instalacion remota de '" + target + "' se habilitara con el registro oficial (evon publish).")
@@ -364,7 +370,10 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
         print("[evon_self] LLVM IR guardado en: " + ir_path)
     }
 
-    let rc = system("clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path)
+    let ldflags = toml_get_ldflags()
+    mut link_cmd = "clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path
+    when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
+    let rc = system(link_cmd)
     when !keep_ir {
         system("rm -f " + ir_path)
     }
@@ -404,7 +413,8 @@ pub action run_cached(entrada: String) -> I32 {
         return 1
     }
 
-    let src_hash = lock.lock_hash(entrada + "|" + full_src)
+    let ldflags = toml_get_ldflags()
+    let src_hash = lock.lock_hash(entrada + "|" + ldflags + "|" + full_src)
     let cache_bin = ".evon/cache/run.bin"
     let cache_hash = ".evon/cache/run.hash"
     let cache_ir = ".evon/cache/run.ll"
@@ -424,7 +434,9 @@ pub action run_cached(entrada: String) -> I32 {
     system("mkdir -p .evon/cache")
     fs_native.write_file(cache_ir, ir_code)
 
-    let rc = system("clang -O2 -Wno-override-module " + cache_ir + " -o " + cache_bin)
+    mut link_cmd = "clang -O2 -Wno-override-module " + cache_ir + " -o " + cache_bin
+    when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
+    let rc = system(link_cmd)
     system("rm -f " + cache_ir)
 
     when {

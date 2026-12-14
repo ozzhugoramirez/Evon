@@ -18,3 +18,9 @@ dist
 *~dist/
 evon.ll
 .evon/cache/
+
+# Artefactos nativos C/C++ y bundles
+*.o
+*.a
+*.app/
+example/*/build/

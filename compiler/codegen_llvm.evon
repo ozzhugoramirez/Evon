@@ -25,6 +25,9 @@ pub func ll_header() -> String {
     h = h + "@.fmt_raw_f64 = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n"
     h = h + "@.fmt_dec = private unnamed_addr constant [12 x i8] c\"%lld.%04lld\\00\"\n"
     h = h + "@.fmt_dec_neg = private unnamed_addr constant [13 x i8] c\"-%lld.%04lld\\00\"\n"
+    h = h + "@.fmt_ptr = private unnamed_addr constant [3 x i8] c\"%p\\00\"\n"
+    h = h + "@.fmt_hex = private unnamed_addr constant [7 x i8] c\"0x%llx\\00\"\n"
+    h = h + "@.fmt_trunc = private unnamed_addr constant [5 x i8] c\"%.*s\\00\"\n"
     h = h + "@.fmt_concat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n"
     h = h + "@.evon_empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n"
     h = h + "@.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n"
@@ -76,6 +79,24 @@ pub func ll_header() -> String {
     h = h + "  %frac = srem i64 %av, 10000\n"
     h = h + "  %fmt = select i1 %is_neg, ptr @.fmt_dec_neg, ptr @.fmt_dec\n"
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 48, ptr %fmt, i64 %whole, i64 %frac)\n"
+    h = h + "  ret ptr %buf\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_i64_to_hex(i64 %v) {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 32)\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_hex, i64 %v)\n"
+    h = h + "  ret ptr %buf\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_str_trunc(ptr %s, i32 %n) {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 1024)\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 1024, ptr @.fmt_trunc, i32 %n, ptr %s)\n"
+    h = h + "  ret ptr %buf\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_ptr_to_str(ptr %p) {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 32)\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_ptr, ptr %p)\n"
     h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
     return h
@@ -153,6 +174,10 @@ pub func ll_ret_typed(ret_type, val_expr: String) -> String {
 }
 
 pub func ll_call_typed(dst_reg, ret_type, fn_name, args_ir: String) -> String {
+    when fn_name == "printf" {
+        when ret_type == "void" { return "  call i32 (ptr, ...) @printf(" + args_ir + ")\n" }
+        return "  " + dst_reg + " = call i32 (ptr, ...) @printf(" + args_ir + ")\n"
+    }
     when ret_type == "void" { return "  call void @" + fn_name + "(" + args_ir + ")\n" }
     return "  " + dst_reg + " = call " + ret_type + " @" + fn_name + "(" + args_ir + ")\n"
 }
@@ -257,6 +282,15 @@ pub func ll_binop_dec(dst_reg, op, lhs, rhs, pfx: String) -> String {
 
 pub func ll_i64_to_dec(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = mul i64 " + val_expr + ", 10000\n"
+
+pub func ll_i64_to_hex(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_i64_to_hex(i64 " + val_reg + ")\n"
+
+pub func ll_str_trunc(dst_reg, str_reg, n_val: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_str_trunc(ptr " + str_reg + ", i32 " + n_val + ")\n"
+
+pub func ll_ptr_to_str(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_ptr_to_str(ptr " + val_reg + ")\n"
 
 pub func ll_dec_to_str(dst_reg, val_reg: String) -> String =>
     "  " + dst_reg + " = call ptr @__evon_dec_to_str(i64 " + val_reg + ")\n"

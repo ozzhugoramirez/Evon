@@ -1,31 +1,13 @@
 use Studio
-
-enum Estado {
-    Pendiente
-    Pagado
-    Cancelado
-}
+use desktop_ui allow [ffi]
 
 start {
-    // 1. Asociatividad izquierda-a-derecha
-    let m1 = 10 - 3 + 2
-    let m2 = 20 / 4 * 2
-    print("Math: " + m1 + " | " + m2)
+    print("Iniciando app de escritorio desde helloword...")
 
-    // 2. Decimal punto fijo (COBOL): 0.1d + 0.2d == 0.3000 exacto
-    let a = 0.1d
-    let b = 0.2d
-    let suma = a + b
-    let precio: Decimal = 150.50d
-    let total = precio * 3
-    print("Decimal: " + suma + " | Total: " + total)
+    let win = desktop_ui.crear("como desde evon", 480, 260)
+    desktop_ui.texto(win, "Hola desde mi libreria desktop_ui!", 55, 145, 380, 32)
+    desktop_ui.texto(win, "Cargada desde ~/.evon/lib/pkg/desktop_ui", 55, 108, 380, 28)
+    desktop_ui.ejecutar(win)
 
-    // 3. Enum + when
-    let st: Estado = Estado.Pagado
-    when st {
-        Estado.Pendiente -> { print("Estado: Pendiente") }
-        Estado.Pagado -> { print("Estado: Pagado") }
-        _ -> { print("Estado: Otro") }
-    }
     return 0
 }

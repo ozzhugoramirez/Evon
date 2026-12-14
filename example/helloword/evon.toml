@@ -4,4 +4,5 @@ version = "0.1.0"
 entry = "main.evon"
 output = "helloword"
 
-[dependencies]
+[native]
+ldflags = "-L/Users/hugoramirez/.evon/lib/pkg/desktop_ui/native -levonwin -framework Cocoa -lc++"

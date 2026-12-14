@@ -3,16 +3,26 @@ module Studio
 extern func calloc(count: I64, size: I64) -> String
 extern func read(fd: I64, buf: String, count: I64) -> I64
 extern func write(fd: I64, buf: String, count: I64) -> I64
-extern func puts(s: String) -> I32
+
+pub func print(texto: String) {
+    let line = texto + "\n"
+    write(1, line, line.len())
+}
 
 pub func write_raw(texto: String) => write(1, texto, texto.len())
-pub func print(texto: String) => puts(texto)
-pub func println(texto: String) => puts(texto)
+
+pub func eprint(texto: String) {
+    let line = texto + "\n"
+    write(2, line, line.len())
+}
 
 pub func input(prompt: String) -> String {
-    write(1, prompt, prompt.len())
-    let buf = calloc(1, 256)
-    read(0, buf, 255)
+    when prompt.len() > 0 {
+        write(1, prompt, prompt.len())
+    }
+    let buf = calloc(1, 1024)
+    let n = read(0, buf, 1023)
+    when n <= 0 { return "" }
     mut out = ""
     for ch in buf {
         when ch == "\n" || ch == "\r" { break }
@@ -22,6 +32,5 @@ pub func input(prompt: String) -> String {
 }
 
 pub func clear() {
-    let seq = "\033[2J\033[H"
-    write(1, seq, seq.len())
+    printf("%c[2J%c[H", 27, 27)
 }

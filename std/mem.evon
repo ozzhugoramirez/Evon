@@ -1,0 +1,30 @@
+module mem
+
+// Primitivas directas de libc para control manual del Heap (sin GC)
+extern func malloc(size: I64) -> Ptr
+extern func calloc(count: I64, size: I64) -> Ptr
+extern func realloc(ptr: Ptr, size: I64) -> Ptr
+extern func free(ptr: Ptr)
+extern func memcpy(dst: Ptr, src: Ptr, n: I64) -> Ptr
+extern func memset(ptr: Ptr, val: I64, n: I64) -> Ptr
+
+// Reserva 'bytes' en el heap (memoria sin inicializar, maxima velocidad)
+pub func alloc(bytes: I64) -> Ptr => malloc(bytes)
+
+// Reserva 'count * size' bytes en el heap inicializados en 0
+pub func alloc_zero(count: I64, size: I64) -> Ptr => calloc(count, size)
+
+// Redimensiona un bloque previamente reservado en el heap
+pub func resize(p: Ptr, bytes: I64) -> Ptr => realloc(p, bytes)
+
+// Libera el bloque de memoria en el heap inmediatamente
+pub func dealloc(p: Ptr) => free(p)
+
+// Copia 'bytes' desde src hacia dst
+pub func copy(dst: Ptr, src: Ptr, bytes: I64) -> Ptr => memcpy(dst, src, bytes)
+
+// Rellena 'bytes' de memoria con un valor de byte (0..255)
+pub func fill(p: Ptr, byte_val: I64, bytes: I64) -> Ptr => memset(p, byte_val, bytes)
+
+// Pone en cero 'bytes' de memoria
+pub func zero(p: Ptr, bytes: I64) -> Ptr => memset(p, 0, bytes)

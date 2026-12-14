@@ -1,0 +1,41 @@
+use arena
+
+state DeferCheck {
+    mut trace: I64 = 0
+}
+
+action push_step(n: I64) {
+    DeferCheck.trace = (DeferCheck.trace * 10) + n
+}
+
+func run_with_arena() -> I64 {
+    let pool: Ptr = arena.create(256)
+    defer arena.destroy(pool)
+    defer push_step(2)
+    defer push_step(1)
+
+    let p1: Ptr = arena.reserve(pool, 8)
+    let p2: Ptr = arena.reserve(pool, 8)
+    when arena.used(pool) != 16 { return -1 }
+
+    raw {
+        *p1 = 10
+        *p2 = 25
+    }
+
+    mut sum = 0
+    raw { sum = *p1 + *p2 }
+
+    arena.reset(pool)
+    when arena.used(pool) != 0 { return -2 }
+
+    return sum
+}
+
+start {
+    let res = run_with_arena()
+    when res != 35 { return 1 }
+    // LIFO: primero push_step(1), luego push_step(2) -> 12
+    when DeferCheck.trace != 12 { return 2 }
+    return 0
+}

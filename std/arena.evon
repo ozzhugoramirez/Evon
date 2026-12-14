@@ -1,0 +1,57 @@
+module arena
+
+use mem
+
+// Crea una Arena de 'capacity' bytes (+ 16 bytes de cabecera: [cap, offset])
+pub func create(capacity: I64) -> Ptr {
+    let hdr: Ptr = mem.alloc_zero(1, capacity + 16)
+    let off_ptr: Ptr = hdr + 8
+    raw {
+        *hdr = capacity
+        *off_ptr = 0
+    }
+    return hdr
+}
+
+// Reserva 'bytes' dentro de la Arena en O(1), alineado a 8 bytes
+pub func reserve(a: Ptr, bytes: I64) -> Ptr {
+    let off_ptr: Ptr = a + 8
+    mut cap = 0
+    mut off = 0
+    raw {
+        cap = *a
+        off = *off_ptr
+    }
+
+    let rem = bytes % 8
+    mut aligned = bytes
+    when rem != 0 { aligned = bytes + (8 - rem) }
+
+    when off + aligned > cap {
+        return a
+    }
+
+    let data_base: Ptr = a + 16
+    let slot: Ptr = data_base + off
+    raw {
+        *off_ptr = off + aligned
+    }
+    return slot
+}
+
+// Devuelve cuantos bytes estan en uso actualmente
+pub func used(a: Ptr) -> I64 {
+    let off_ptr: Ptr = a + 8
+    mut off = 0
+    raw { off = *off_ptr }
+    return off
+}
+
+// Reinicia la Arena a 0 en una sola instruccion (reutiliza la misma RAM sin free/malloc)
+pub func reset(a: Ptr) {
+    let off_ptr: Ptr = a + 8
+    raw { *off_ptr = 0 }
+}
+
+// Libera todo el bloque de la Arena al sistema operativo
+pub func destroy(a: Ptr) => mem.dealloc(a)

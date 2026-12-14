@@ -2,11 +2,6 @@
 project "evon_project"
 
 file "main.evon" {
-    hash: "evon:2ee55f831581ee2b"
-}
-
-pkg "desktop_ui" {
-    hash: "evon:30f3a0bf07555562"
-    allow: "ffi"
+    hash: "evon:067abeb52a6b9a72"
 }
 

@@ -15,6 +15,8 @@ state ParserState {
     mut current_ret_type: String = "i64"
     mut loop_step_lbl: String = ""
     mut loop_end_lbl: String = ""
+    mut defer_stack: String = ""
+    mut block_depth: I64 = 0
     mut current_file: String = ""
     mut current_file_imports: String = ""
     mut fn_owner_file: String = ""
@@ -609,6 +611,19 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
             return "i1:" + dst_reg
         }
 
+        when (op == "+" || op == "-") && l_ty == "rawptr" && r_ty == "i64" {
+            mut off_val = r_val
+            when op == "-" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                off_val = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_neg_i64(off_val, r_val))
+            }
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let dst_reg = "%r" + ParserState.reg_counter
+            emit_ir("  " + dst_reg + " = getelementptr i8, ptr " + l_val + ", i64 " + off_val + "\n")
+            return "rawptr:" + dst_reg
+        }
+
         when op == "+" && (l_ty == "ptr" || r_ty == "ptr") {
             mut l_ptr = l_val
             mut r_ptr = r_val
@@ -740,6 +755,7 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                 mut cmp_ty = "i64"
                 when l_ty == "i32" || r_ty == "i32" { cmp_ty = "i32" }
                 when l_ty == "i1" && r_ty == "i1" { cmp_ty = "i1" }
+                when l_ty == "rawptr" || r_ty == "rawptr" { cmp_ty = "ptr" }
                 emit_ir(codegen_llvm.ll_cmp_typed(dst_reg, cmp_ty, op, l_val, r_val))
                 return "i1:" + dst_reg
             }
@@ -1194,6 +1210,43 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
     return "i64:0"
 }
 
+func p_str_to_i64(s: String) -> I64 {
+    mut acc = 0
+    for ch in s {
+        acc = (acc * 10) + dec_digit_val(ch)
+    }
+    return acc
+}
+
+action emit_defers(tokens: List, var_names, var_ptrs, var_types: List) {
+    let stack = ParserState.defer_stack
+    when stack == "" { return }
+    mut cur = ""
+    for ch in stack {
+        when {
+            ch == "|" -> {
+                when cur != "" {
+                    mut s_str = ""
+                    mut e_str = ""
+                    mut in_e = false
+                    for c2 in cur {
+                        when {
+                            c2 == ":" -> { in_e = true }
+                            in_e -> { e_str = e_str + c2 }
+                            _ -> { s_str = s_str + c2 }
+                        }
+                    }
+                    let ds = p_str_to_i64(s_str)
+                    let de = p_str_to_i64(e_str)
+                    parse_eval_expr(tokens, ds, de, var_names, var_ptrs, var_types)
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+}
+
 action find_matching_brace(tokens: List, open_idx, range_end: I64) -> I64 {
     mut depth = 1
     let start_scan = open_idx + 1
@@ -1229,7 +1282,7 @@ func is_stmt_boundary(tokens: List, j, range_end: I64) -> Bool {
     when idj == "10" || idj == "11" || idj == "12" || idj == "14" || idj == "15" || idj == "21" || idj == "30" || idj == "32" {
         return true
     }
-    when vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "struct" || vj == "enum" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" || vj == "raw" || vj == "__evon_file" {
+    when vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "struct" || vj == "enum" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" || vj == "raw" || vj == "defer" || vj == "__evon_file" {
         return true
     }
     when vj == "*" && j + 2 < range_end {
@@ -1380,6 +1433,14 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             continue
         }
 
+        when id != "43" && val == "defer" {
+            let expr_start = i + 1
+            let end_p = scan_expr_end(tokens, expr_start, range_end)
+            ParserState.defer_stack = "|" + expr_start + ":" + end_p + "|" + ParserState.defer_stack
+            i = end_p
+            continue
+        }
+
         when id != "43" && val == "raw" && i + 1 < range_end {
             let r_scan = i + 1
             mut open_r = r_scan
@@ -1393,7 +1454,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             let prev_raw = ParserState.in_raw
             ParserState.in_raw = true
             let r_body_start = open_r + 1
+            ParserState.block_depth = ParserState.block_depth + 1
             parse_stmt_range(tokens, r_body_start, close_r, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
             ParserState.in_raw = prev_raw
             i = close_r + 1
             continue
@@ -1438,9 +1501,15 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
 
             let prev_ret = ParserState.current_ret_type
+            let prev_def = ParserState.defer_stack
+            let prev_bd = ParserState.block_depth
             ParserState.current_ret_type = "i32"
+            ParserState.defer_stack = ""
+            ParserState.block_depth = 0
             parse_stmt_range(tokens, s_body_start, close_s, var_names, var_ptrs, var_types, var_muts)
             ParserState.current_ret_type = prev_ret
+            ParserState.defer_stack = prev_def
+            ParserState.block_depth = prev_bd
             i = close_s + 1
             continue
         }
@@ -1827,7 +1896,13 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             when body_end >= range_end {
                 report_syntax_error("Falta '}' de cierre en el cuerpo de '" + fn_name + "'.")
             }
+            let prev_def_fn = ParserState.defer_stack
+            let prev_bd_fn = ParserState.block_depth
+            ParserState.defer_stack = ""
+            ParserState.block_depth = 0
             parse_stmt_range(tokens, body_start, body_end, p_names, p_ptrs, p_types, p_muts)
+            ParserState.defer_stack = prev_def_fn
+            ParserState.block_depth = prev_bd_fn
             when {
                 !ParserState.block_terminated -> { emit_ir(codegen_llvm.ll_func_close_typed(ll_raw(ret_ll_ty))) }
                 _ -> { emit_ir("}\n") }
@@ -1865,7 +1940,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 ParserState.loop_end_lbl = end_lbl
 
                 ParserState.block_terminated = false
-                parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types, var_muts)
+                ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                 when !ParserState.block_terminated {
                     emit_ir(codegen_llvm.ll_br(body_lbl))
                 }
@@ -1908,7 +1985,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 ParserState.loop_end_lbl = end_lbl
 
                 ParserState.block_terminated = false
-                parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types, var_muts)
+                ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, for_body_start, close_for, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                 when !ParserState.block_terminated {
                     emit_ir(codegen_llvm.ll_br(cond_lbl))
                 }
@@ -1996,7 +2075,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 ParserState.loop_end_lbl = end_lbl
 
                 ParserState.block_terminated = false
-                parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types, loop_muts)
+                ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types, loop_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                 when !ParserState.block_terminated {
                     emit_ir(codegen_llvm.ll_br(step_lbl))
                 }
@@ -2112,7 +2193,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             ParserState.loop_end_lbl = end_lbl
 
             ParserState.block_terminated = false
+            ParserState.block_depth = ParserState.block_depth + 1
             parse_stmt_range(tokens, for_body_start, close_for, loop_names, loop_ptrs, loop_types, loop_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
             when !ParserState.block_terminated {
                 emit_ir(codegen_llvm.ll_br(step_lbl))
             }
@@ -2168,7 +2251,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 emit_ir(codegen_llvm.ll_label(then_lbl))
 
                 ParserState.block_terminated = false
-                parse_stmt_range(tokens, w_body_start, close_when, var_names, var_ptrs, var_types, var_muts)
+                ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, w_body_start, close_when, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                 when !ParserState.block_terminated {
                     emit_ir(codegen_llvm.ll_br(end_lbl))
                 }
@@ -2210,7 +2295,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                     is_wildcard -> {
                         ParserState.block_terminated = false
                         let arm_body_start = arm_open + 1
-                        parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types, var_muts)
+                        ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                         when !ParserState.block_terminated {
                             emit_ir(codegen_llvm.ll_br(end_lbl))
                         }
@@ -2257,7 +2344,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
                         ParserState.block_terminated = false
                         let arm_body_start = arm_open + 1
-                        parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types, var_muts)
+                        ParserState.block_depth = ParserState.block_depth + 1
+            parse_stmt_range(tokens, arm_body_start, arm_close, var_names, var_ptrs, var_types, var_muts)
+            ParserState.block_depth = ParserState.block_depth - 1
                         when !ParserState.block_terminated {
                             emit_ir(codegen_llvm.ll_br(end_lbl))
                         }
@@ -2285,6 +2374,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
             let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
             let expr_val = token.tok_val(ev)
+            emit_defers(tokens, var_names, var_ptrs, var_types)
             emit_ir(codegen_llvm.ll_ret_typed(ll_raw(ParserState.current_ret_type), expr_val))
             ParserState.block_terminated = true
 
@@ -2592,6 +2682,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
         i = i + 1
     }
+    when ParserState.block_depth == 0 && !ParserState.block_terminated && ParserState.defer_stack != "" {
+        emit_defers(tokens, var_names, var_ptrs, var_types)
+    }
 }
 
 pub action parse_compile_tokens(tokens: List) -> String {
@@ -2604,6 +2697,8 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.current_ret_type = "i64"
     ParserState.loop_step_lbl = ""
     ParserState.loop_end_lbl = ""
+    ParserState.defer_stack = ""
+    ParserState.block_depth = 0
     ParserState.current_file = ""
     ParserState.current_file_imports = ""
     ParserState.fn_owner_file = ""

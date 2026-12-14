@@ -47,6 +47,7 @@ pub func tok_id_from_word(word: String) -> I64 {
     when word == "in" { return 33 }
     when word == "break" { return 34 }
     when word == "continue" { return 35 }
+    when word == "defer" { return 36 }
 
     // Tipos y literales
     when word == "I64" || word == "I32" || word == "F64" || word == "String" || word == "Bool" || word == "List" || word == "Ptr" {

@@ -1,17 +1,14 @@
 use Studio
 
-
-
-
-let name:String = input("ingrese su nombre > ")
-    
-
-when {
-
-        name == "sebastian" -> { print("puedes entras")}
-        _ -> { print("no puedes entrar")}
-
-      
+pub func nombre() -> I64 {
+    mut apellido = "villalba"
+    // El comentario menciona Apellido
+    /* eroro */
+    print("tu Apellido es: ", myapellido)
+    return 0
 }
 
-    
+start {
+    nombre()
+    return 0
+}

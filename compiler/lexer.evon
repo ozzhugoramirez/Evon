@@ -27,6 +27,7 @@ pub func lex_tokenize(src: String) -> List {
     mut buf = ""
     mut in_string = false
     mut in_comment = false
+    mut in_block_comment = false
     mut i = 0
     let n = src.len()
 
@@ -36,6 +37,18 @@ pub func lex_tokenize(src: String) -> List {
 
         when in_comment {
             when ch == "\n" { in_comment = false }
+            i = i + 1
+            continue
+        }
+
+        when in_block_comment {
+            when ch == "*" && i + 1 < n {
+                when src[i + 1] == "/" {
+                    in_block_comment = false
+                    i = i + 2
+                    continue
+                }
+            }
             i = i + 1
             continue
         }
@@ -118,6 +131,11 @@ pub func lex_tokenize(src: String) -> List {
                 let next_ch = src[i + 1]
                 when ch == "/" && next_ch == "/" {
                     in_comment = true
+                    i = i + 2
+                    continue
+                }
+                when ch == "/" && next_ch == "*" {
+                    in_block_comment = true
                     i = i + 2
                     continue
                 }

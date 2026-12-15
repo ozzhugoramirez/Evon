@@ -6,6 +6,7 @@ pub func ll_header() -> String {
     h = h + "declare i32 @snprintf(ptr, i64, ptr, ...)\n"
     h = h + "declare ptr @malloc(i64)\n"
     h = h + "declare ptr @realloc(ptr, i64)\n"
+    h = h + "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n"
     h = h + "declare i64 @strlen(ptr)\n"
     h = h + "declare i32 @strcmp(ptr, ptr)\n"
     h = h + "declare i32 @memcmp(ptr, ptr, i64)\n"
@@ -17,7 +18,7 @@ pub func ll_header() -> String {
     h = h + "declare i32 @fprintf(ptr, ptr, ...)\n"
     h = h + "declare i32 @fscanf(ptr, ptr, ...)\n"
     h = h + "declare i32 @system(ptr)\n"
-    h = h + "%evon.list = type { i64, ptr }\n"
+    h = h + "%evon.list = type { i64, ptr, i64 }\n"
     h = h + "@.fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n"
     h = h + "@.fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n"
     h = h + "@.fmt_raw_i64 = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n"
@@ -28,7 +29,6 @@ pub func ll_header() -> String {
     h = h + "@.fmt_ptr = private unnamed_addr constant [3 x i8] c\"%p\\00\"\n"
     h = h + "@.fmt_hex = private unnamed_addr constant [7 x i8] c\"0x%llx\\00\"\n"
     h = h + "@.fmt_trunc = private unnamed_addr constant [5 x i8] c\"%.*s\\00\"\n"
-    h = h + "@.fmt_concat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n"
     h = h + "@.evon_empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n"
     h = h + "@.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n"
     h = h + "@.str_false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n"
@@ -47,13 +47,52 @@ pub func ll_header() -> String {
     h = h + "@.fmt_wal_rb_str = private unnamed_addr constant [20 x i8] c\"[ROLLBACK] %s = %s\\0A\\00\"\n"
     h = h + "@__evon_argc = global i32 0\n"
     h = h + "@__evon_argv = global ptr null\n\n"
-    h = h + "define i64 @evon_argc() {\n"
+    h = h + "define void @__evon_list_push(ptr %lp, ptr %val) nounwind {\n"
+    h = h + "entry:\n"
+    h = h + "  %len_p = getelementptr inbounds %evon.list, ptr %lp, i32 0, i32 0\n"
+    h = h + "  %dat_p = getelementptr inbounds %evon.list, ptr %lp, i32 0, i32 1\n"
+    h = h + "  %cap_p = getelementptr inbounds %evon.list, ptr %lp, i32 0, i32 2\n"
+    h = h + "  %len = load i64, ptr %len_p\n"
+    h = h + "  %cap = load i64, ptr %cap_p\n"
+    h = h + "  %need_grow = icmp sge i64 %len, %cap\n"
+    h = h + "  br i1 %need_grow, label %grow, label %store_el\n"
+    h = h + "grow:\n"
+    h = h + "  %is_zero = icmp eq i64 %cap, 0\n"
+    h = h + "  %doubled = mul i64 %cap, 2\n"
+    h = h + "  %new_cap = select i1 %is_zero, i64 8, i64 %doubled\n"
+    h = h + "  %bytes = mul i64 %new_cap, 8\n"
+    h = h + "  %old_dat = load ptr, ptr %dat_p\n"
+    h = h + "  %new_dat = call ptr @realloc(ptr %old_dat, i64 %bytes)\n"
+    h = h + "  store ptr %new_dat, ptr %dat_p\n"
+    h = h + "  store i64 %new_cap, ptr %cap_p\n"
+    h = h + "  br label %store_el\n"
+    h = h + "store_el:\n"
+    h = h + "  %cur_dat = load ptr, ptr %dat_p\n"
+    h = h + "  %slot = getelementptr inbounds ptr, ptr %cur_dat, i64 %len\n"
+    h = h + "  store ptr %val, ptr %slot\n"
+    h = h + "  %new_len = add i64 %len, 1\n"
+    h = h + "  store i64 %new_len, ptr %len_p\n"
+    h = h + "  ret void\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_str_concat(ptr %lhs, ptr %rhs) nounwind {\n"
+    h = h + "entry:\n"
+    h = h + "  %l1 = call i64 @strlen(ptr %lhs)\n"
+    h = h + "  %l2 = call i64 @strlen(ptr %rhs)\n"
+    h = h + "  %l2p1 = add i64 %l2, 1\n"
+    h = h + "  %tot = add i64 %l1, %l2p1\n"
+    h = h + "  %dst = call ptr @malloc(i64 %tot)\n"
+    h = h + "  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %lhs, i64 %l1, i1 false)\n"
+    h = h + "  %dst2 = getelementptr inbounds i8, ptr %dst, i64 %l1\n"
+    h = h + "  call void @llvm.memcpy.p0.p0.i64(ptr %dst2, ptr %rhs, i64 %l2p1, i1 false)\n"
+    h = h + "  ret ptr %dst\n"
+    h = h + "}\n\n"
+    h = h + "define i64 @evon_argc() nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %c32 = load i32, ptr @__evon_argc\n"
     h = h + "  %c64 = sext i32 %c32 to i64\n"
     h = h + "  ret i64 %c64\n"
     h = h + "}\n\n"
-    h = h + "define ptr @evon_argv(i64 %idx) {\n"
+    h = h + "define ptr @evon_argv(i64 %idx) nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %c32 = load i32, ptr @__evon_argc\n"
     h = h + "  %c64 = sext i32 %c32 to i64\n"
@@ -69,7 +108,7 @@ pub func ll_header() -> String {
     h = h + "oob:\n"
     h = h + "  ret ptr @.evon_empty\n"
     h = h + "}\n\n"
-    h = h + "define ptr @__evon_dec_to_str(i64 %v) {\n"
+    h = h + "define ptr @__evon_dec_to_str(i64 %v) nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %buf = call ptr @malloc(i64 48)\n"
     h = h + "  %is_neg = icmp slt i64 %v, 0\n"
@@ -81,19 +120,19 @@ pub func ll_header() -> String {
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 48, ptr %fmt, i64 %whole, i64 %frac)\n"
     h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
-    h = h + "define ptr @__evon_i64_to_hex(i64 %v) {\n"
+    h = h + "define ptr @__evon_i64_to_hex(i64 %v) nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %buf = call ptr @malloc(i64 32)\n"
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_hex, i64 %v)\n"
     h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
-    h = h + "define ptr @__evon_str_trunc(ptr %s, i32 %n) {\n"
+    h = h + "define ptr @__evon_str_trunc(ptr %s, i32 %n) nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %buf = call ptr @malloc(i64 1024)\n"
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 1024, ptr @.fmt_trunc, i32 %n, ptr %s)\n"
     h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
-    h = h + "define ptr @__evon_ptr_to_str(ptr %p) {\n"
+    h = h + "define ptr @__evon_ptr_to_str(ptr %p) nounwind {\n"
     h = h + "entry:\n"
     h = h + "  %buf = call ptr @malloc(i64 32)\n"
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_ptr, ptr %p)\n"
@@ -161,7 +200,7 @@ pub func ll_str_global(id: I64, text: String) -> String {
 }
 
 pub func ll_func_open_typed(ret_type, name, params_ir: String) -> String =>
-    "\ndefine " + ret_type + " @" + name + "(" + params_ir + ") {\nentry:\n"
+    "\ndefine " + ret_type + " @" + name + "(" + params_ir + ") nounwind {\nentry:\n"
 
 pub func ll_func_close_typed(ret_type: String) -> String {
     when ret_type == "void" { return "  ret void\n}\n" }
@@ -183,7 +222,7 @@ pub func ll_call_typed(dst_reg, ret_type, fn_name, args_ir: String) -> String {
 }
 
 pub func ll_main_open() -> String {
-    mut m = "\ndefine i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    mut m = "\ndefine i32 @main(i32 %argc, ptr %argv) nounwind {\nentry:\n"
     m = m + "  store i32 %argc, ptr @__evon_argc\n"
     m = m + "  store ptr %argv, ptr @__evon_argv\n"
     return m
@@ -205,13 +244,8 @@ pub func ll_load(ll_type, dst_reg, ptr_reg: String) -> String =>
 
 pub func ll_list_empty(dst_reg, pfx: String) -> String {
     let lp = pfx + "_lp"
-    let lf = pfx + "_lf"
-    let df = pfx + "_df"
     mut out = "  " + lp + " = alloca %evon.list\n"
-    out = out + "  " + lf + " = getelementptr inbounds %evon.list, ptr " + lp + ", i32 0, i32 0\n"
-    out = out + "  store i64 0, ptr " + lf + "\n"
-    out = out + "  " + df + " = getelementptr inbounds %evon.list, ptr " + lp + ", i32 0, i32 1\n"
-    out = out + "  store ptr null, ptr " + df + "\n"
+    out = out + "  store %evon.list zeroinitializer, ptr " + lp + "\n"
     out = out + "  " + dst_reg + " = load %evon.list, ptr " + lp + "\n"
     return out
 }
@@ -228,30 +262,8 @@ pub func ll_list_index_ptr(dst_reg, list_reg, idx_reg, pfx: String) -> String {
     return out
 }
 
-pub func ll_list_push_ptr(list_ptr_reg, val_reg, pfx: String) -> String {
-    let cl = pfx + "_cl"
-    let ln = pfx + "_ln"
-    let cd = pfx + "_cd"
-    let nl = pfx + "_nl"
-    let nb = pfx + "_nb"
-    let nd = pfx + "_nd"
-    let ea = pfx + "_ea"
-    let lf = pfx + "_lf"
-    let df = pfx + "_df"
-    mut out = "  " + cl + " = load %evon.list, ptr " + list_ptr_reg + "\n"
-    out = out + "  " + ln + " = extractvalue %evon.list " + cl + ", 0\n"
-    out = out + "  " + cd + " = extractvalue %evon.list " + cl + ", 1\n"
-    out = out + "  " + nl + " = add i64 " + ln + ", 1\n"
-    out = out + "  " + nb + " = mul i64 " + nl + ", 8\n"
-    out = out + "  " + nd + " = call ptr @realloc(ptr " + cd + ", i64 " + nb + ")\n"
-    out = out + "  " + ea + " = getelementptr inbounds ptr, ptr " + nd + ", i64 " + ln + "\n"
-    out = out + "  store ptr " + val_reg + ", ptr " + ea + "\n"
-    out = out + "  " + lf + " = getelementptr inbounds %evon.list, ptr " + list_ptr_reg + ", i32 0, i32 0\n"
-    out = out + "  store i64 " + nl + ", ptr " + lf + "\n"
-    out = out + "  " + df + " = getelementptr inbounds %evon.list, ptr " + list_ptr_reg + ", i32 0, i32 1\n"
-    out = out + "  store ptr " + nd + ", ptr " + df + "\n"
-    return out
-}
+pub func ll_list_push_ptr(list_ptr_reg, val_reg, pfx: String) -> String =>
+    "  call void @__evon_list_push(ptr " + list_ptr_reg + ", ptr " + val_reg + ")\n"
 
 pub func ll_binop_i64(dst_reg, op, lhs, rhs: String) -> String {
     mut llvm_op = "add"
@@ -370,19 +382,8 @@ pub func ll_f64_to_str(dst_reg, val_reg: String) -> String {
 pub func ll_bool_to_str(dst_reg, val_reg: String) -> String =>
     "  " + dst_reg + " = select i1 " + val_reg + ", ptr @.str_true, ptr @.str_false\n"
 
-pub func ll_str_concat(dst_reg, lhs, rhs, pfx: String) -> String {
-    let l1 = pfx + "_l1"
-    let l2 = pfx + "_l2"
-    let sm = pfx + "_sm"
-    let tot = pfx + "_tot"
-    mut out = "  " + l1 + " = call i64 @strlen(ptr " + lhs + ")\n"
-    out = out + "  " + l2 + " = call i64 @strlen(ptr " + rhs + ")\n"
-    out = out + "  " + sm + " = add i64 " + l1 + ", " + l2 + "\n"
-    out = out + "  " + tot + " = add i64 " + sm + ", 1\n"
-    out = out + "  " + dst_reg + " = call ptr @malloc(i64 " + tot + ")\n"
-    out = out + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr " + dst_reg + ", i64 " + tot + ", ptr @.fmt_concat, ptr " + lhs + ", ptr " + rhs + ")\n"
-    return out
-}
+pub func ll_str_concat(dst_reg, lhs, rhs, pfx: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_str_concat(ptr " + lhs + ", ptr " + rhs + ")\n"
 
 pub func ll_str_index(dst_reg, str_reg, idx_reg, pfx: String) -> String {
     let cp = pfx + "_cp"

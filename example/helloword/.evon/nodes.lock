@@ -2,6 +2,27 @@
 project "evon_project"
 
 file "main.evon" {
-    hash: "evon:067abeb52a6b9a72"
+    hash: "evon:162529f40df87d0c"
+}
+
+node "evon-evon:1c1c0f8b2d62b344" {
+    kind: 0x0204
+    code: "func"
+    sym: "nombre"
+    file: "main.evon"
+    pub: true
+    hash: "evon:2b5b1deb2dcb90e5"
+    body_hash: "evon:0e5351021fa95bbe"
+}
+
+node "evon-evon:0d22f2222bb00d67" {
+    kind: 0x0306
+    code: "var"
+    sym: "apellido"
+    alias_from: "myapellido"
+    file: "main.evon"
+    pub: false
+    hash: "evon:04566f07080c5fd3"
+    body_hash: "evon:12b8c4c62f5fe857"
 }
 

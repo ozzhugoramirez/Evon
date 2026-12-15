@@ -44,6 +44,73 @@ func str_trim_nl(s: String) -> String {
     return out
 }
 
+func lookup_rename(tbl, key: String) -> String {
+    let needle = "|" + key + ":"
+    let n = tbl.len()
+    let m = needle.len()
+    when m == 0 || m > n { return "" }
+    let limit = (n - m) + 1
+    for i in 0..limit {
+        mut ok = true
+        for j in 0..m {
+            let idx = i + j
+            when tbl[idx] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        when ok {
+            mut res = ""
+            let start_k = i + m
+            for k in start_k..n {
+                let ch = tbl[k]
+                when ch == "|" { return res }
+                res = res + ch
+            }
+            return res
+        }
+    }
+    return ""
+}
+
+action apply_renames_and_warn(tokens: List, renames: String) -> List {
+    mut out: List = []
+    mut warned = "|"
+    let n = tokens.len()
+    for i in 0..n {
+        let t = tokens[i]
+        let id = token.tok_id_str(t)
+        let v = token.tok_val(t)
+
+        when id != "43" && token.tok_is_legacy_alias(v) {
+            let canon = token.tok_canonical_name(token.tok_id_from_word(v))
+            when canon != "" {
+                when !str_contains(warned, "|kw:" + v + "|") {
+                    print("[EVON KEYWORD] '" + v + "' fue reemplazada por '" + canon + "'. Ejecuta 'evon fix' para actualizar.")
+                    warned = warned + "kw:" + v + "|"
+                }
+                out.push(id + ":" + canon)
+                continue
+            }
+        }
+
+        when id == "44" && renames != "" {
+            let mapped = lookup_rename(renames, v)
+            when mapped != "" {
+                when !str_contains(warned, "|sym:" + v + "|") {
+                    print("[EVON RENAME] '" + v + "' fue renombrado a '" + mapped + "'. Ejecuta 'evon fix' para actualizar.")
+                    warned = warned + "sym:" + v + "|"
+                }
+                out.push("44:" + mapped)
+                continue
+            }
+        }
+
+        out.push(t)
+    }
+    return out
+}
+
 pub action toml_get_entry() -> String {
     when access("evon.toml", 0) != 0 { return "main.evon" }
     let src = fs_native.read_file("evon.toml", 65536)
@@ -361,7 +428,8 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
 
     lock.lock_commit(".evon/nodes.lock")
 
-    let tokens = lexer.lex_tokenize(full_src)
+    let raw_tokens = lexer.lex_tokenize(full_src)
+    let tokens = apply_renames_and_warn(raw_tokens, lock.lock_get_renames())
     print("[evon_self] Tokens generados: " + tokens.len())
 
     let ir_code = parser.parse_compile_tokens(tokens)
@@ -371,7 +439,7 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
     }
 
     let ldflags = toml_get_ldflags()
-    mut link_cmd = "clang -O2 -Wno-override-module " + ir_path + " -o " + bin_path
+    mut link_cmd = "clang -O3 -mcpu=native -Wno-override-module " + ir_path + " -o " + bin_path
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
     when !keep_ir {
@@ -428,13 +496,14 @@ pub action run_cached(entrada: String) -> I32 {
 
     lock.lock_commit(".evon/nodes.lock")
 
-    let tokens = lexer.lex_tokenize(full_src)
+    let raw_tokens = lexer.lex_tokenize(full_src)
+    let tokens = apply_renames_and_warn(raw_tokens, lock.lock_get_renames())
     let ir_code = parser.parse_compile_tokens(tokens)
 
     system("mkdir -p .evon/cache")
     fs_native.write_file(cache_ir, ir_code)
 
-    mut link_cmd = "clang -O2 -Wno-override-module " + cache_ir + " -o " + cache_bin
+    mut link_cmd = "clang -O3 -mcpu=native -Wno-override-module " + cache_ir + " -o " + cache_bin
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
     system("rm -f " + cache_ir)

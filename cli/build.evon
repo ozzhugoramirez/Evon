@@ -13,6 +13,12 @@ extern func access(path: String, mode: I64) -> I32
 
 state BuildGraph {
     mut visited: String = ""
+    mut extra_inputs: String = ""
+    mut use_cxx_linker: Bool = false
+}
+
+pub action set_extra_inputs(inputs: String) {
+    BuildGraph.extra_inputs = inputs
 }
 
 func str_contains(haystack, needle: String) -> Bool {
@@ -32,6 +38,18 @@ func str_contains(haystack, needle: String) -> Bool {
         when ok { return true }
     }
     return false
+}
+
+func str_ends_with(s, suffix: String) -> Bool {
+    let n = s.len()
+    let m = suffix.len()
+    when m == 0 || m > n { return false }
+    let offset = n - m
+    for j in 0..m {
+        let idx = offset + j
+        when s[idx] != suffix[j] { return false }
+    }
+    return true
 }
 
 func str_trim_nl(s: String) -> String {
@@ -71,6 +89,80 @@ func lookup_rename(tbl, key: String) -> String {
         }
     }
     return ""
+}
+
+action prepare_native_inputs() -> String {
+    BuildGraph.use_cxx_linker = false
+    let extra = BuildGraph.extra_inputs
+    when extra == "" { return "" }
+
+    system("mkdir -p .evon/cache")
+    mut link_args = ""
+    mut cur = ""
+    mut idx = 0
+
+    for ch in extra {
+        when {
+            ch == "|" -> {
+                when cur.len() > 0 {
+                    when {
+                        str_ends_with(cur, ".cpp") || str_ends_with(cur, ".cc") || str_ends_with(cur, ".cxx") -> {
+                            BuildGraph.use_cxx_linker = true
+                            let obj_p = ".evon/cache/ext_" + idx + ".o"
+                            print("[evon_self] Compilando C++: " + cur)
+                            let rc_cpp = system("clang++ -O2 -c " + cur + " -o " + obj_p)
+                            when rc_cpp != 0 {
+                                print("[evon_self] Error al compilar C++: " + cur)
+                                exit(1)
+                            }
+                            link_args = link_args + " " + obj_p
+                        }
+                        str_ends_with(cur, ".c") -> {
+                            let obj_p = ".evon/cache/ext_" + idx + ".o"
+                            print("[evon_self] Compilando C: " + cur)
+                            let rc_c = system("clang -O2 -c " + cur + " -o " + obj_p)
+                            when rc_c != 0 {
+                                print("[evon_self] Error al compilar C: " + cur)
+                                exit(1)
+                            }
+                            link_args = link_args + " " + obj_p
+                        }
+                        _ -> {
+                            link_args = link_args + " " + cur
+                        }
+                    }
+                    idx = idx + 1
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+    return link_args
+}
+
+action hash_extra_inputs() -> String {
+    let extra = BuildGraph.extra_inputs
+    when extra == "" { return "" }
+    mut acc: String = extra
+    mut cur: String = ""
+    for ch in extra {
+        when {
+            ch == "|" -> {
+                when cur.len() > 0 {
+                    when access(cur, 0) == 0 {
+                        when str_ends_with(cur, ".cpp") || str_ends_with(cur, ".cc") || str_ends_with(cur, ".cxx") || str_ends_with(cur, ".c") {
+                            let c_src = fs_native.read_file(cur, 524288)
+                            acc = acc + "|" + lock.lock_hash(c_src)
+                        }
+                    }
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+    return acc
 }
 
 action apply_renames_and_warn(tokens: List, renames: String) -> List {
@@ -133,6 +225,28 @@ pub action toml_get_ldflags() -> String {
     when access("evon.toml", 0) != 0 { return "" }
     let src = fs_native.read_file("evon.toml", 65536)
     return lock.lock_extract_quoted_after(src, "ldflags = ")
+}
+
+pub action evon_context(only_std: Bool) -> I32 {
+    let home = getenv("HOME")
+    mut llms_path = home + "/.evon/lib/std/llms.txt"
+    when access(llms_path, 0) != 0 {
+        llms_path = "std/llms.txt"
+    }
+    when access(llms_path, 0) != 0 {
+        print("[ERROR] No se encontro std/llms.txt. Ejecuta 'make build' en evon_self.")
+        return 1
+    }
+
+    let std_doc = fs_native.read_file(llms_path, 524288)
+    print(std_doc)
+
+    when !only_std && access(".evon/nodes.lock", 0) == 0 {
+        print("\n## 3. PROJECT STRUCTURAL GRAPH (.evon/nodes.lock)")
+        let lock_doc = fs_native.read_file(".evon/nodes.lock", 524288)
+        print(lock_doc)
+    }
+    return 0
 }
 
 pub action install_pkg(target: String) -> I32 {
@@ -438,8 +552,11 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
         print("[evon_self] LLVM IR guardado en: " + ir_path)
     }
 
+    let extra_link = prepare_native_inputs()
     let ldflags = toml_get_ldflags()
-    mut link_cmd = "clang -O3 -mcpu=native -Wno-override-module " + ir_path + " -o " + bin_path
+    mut linker = "clang"
+    when BuildGraph.use_cxx_linker { linker = "clang++" }
+    mut link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
     when !keep_ir {
@@ -448,7 +565,7 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
 
     when {
         rc == 0 -> { print("[evon_self] Binario nativo creado: " + bin_path) }
-        _ -> { print("[evon_self] Error al enlazar con clang") }
+        _ -> { print("[evon_self] Error al enlazar con " + linker) }
     }
     return rc
 }
@@ -482,7 +599,8 @@ pub action run_cached(entrada: String) -> I32 {
     }
 
     let ldflags = toml_get_ldflags()
-    let src_hash = lock.lock_hash(entrada + "|" + ldflags + "|" + full_src)
+    let extra_sig = hash_extra_inputs()
+    let src_hash = lock.lock_hash(entrada + "|" + ldflags + "|" + extra_sig + "|" + full_src)
     let cache_bin = ".evon/cache/run.bin"
     let cache_hash = ".evon/cache/run.hash"
     let cache_ir = ".evon/cache/run.ll"
@@ -503,7 +621,10 @@ pub action run_cached(entrada: String) -> I32 {
     system("mkdir -p .evon/cache")
     fs_native.write_file(cache_ir, ir_code)
 
-    mut link_cmd = "clang -O3 -mcpu=native -Wno-override-module " + cache_ir + " -o " + cache_bin
+    let extra_link = prepare_native_inputs()
+    mut linker = "clang"
+    when BuildGraph.use_cxx_linker { linker = "clang++" }
+    mut link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + cache_ir + extra_link + " -o " + cache_bin
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
     system("rm -f " + cache_ir)
@@ -514,7 +635,7 @@ pub action run_cached(entrada: String) -> I32 {
             return system("./" + cache_bin)
         }
         _ -> {
-            print("[evon_self] Error al enlazar con clang")
+            print("[evon_self] Error al enlazar con " + linker)
         }
     }
     return rc

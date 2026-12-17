@@ -1,0 +1,76 @@
+module bits
+
+// Operaciones de bits para registros de hardware (U8 = 8 pines)
+pub func bits_set(reg: U8, pin: U8) -> U8 {
+    let one: U8 = 1
+    let mask: U8 = one << pin
+    return reg | mask
+}
+
+pub func bits_clear(reg: U8, pin: U8) -> U8 {
+    let one: U8 = 1
+    let mask: U8 = one << pin
+    return reg & (~mask)
+}
+
+pub func bits_toggle(reg: U8, pin: U8) -> U8 {
+    let one: U8 = 1
+    let mask: U8 = one << pin
+    return reg ^ mask
+}
+
+pub func bits_read(reg: U8, pin: U8) -> Bool {
+    let one: U8 = 1
+    let shifted: U8 = reg >> pin
+    return (shifted & one) == one
+}
+
+// Registros de 32 bits (U32 - MCU / MMIO)
+pub func bits_set32(reg: U32, pin: U32) -> U32 {
+    let one: U32 = 1
+    let mask: U32 = one << pin
+    return reg | mask
+}
+
+pub func bits_clear32(reg: U32, pin: U32) -> U32 {
+    let one: U32 = 1
+    let mask: U32 = one << pin
+    return reg & (~mask)
+}
+
+pub func bits_toggle32(reg: U32, pin: U32) -> U32 {
+    let one: U32 = 1
+    let mask: U32 = one << pin
+    return reg ^ mask
+}
+
+pub func bits_read32(reg: U32, pin: U32) -> Bool {
+    let one: U32 = 1
+    let shifted: U32 = reg >> pin
+    return (shifted & one) == one
+}
+
+// Registros de 64 bits (U64 - OS / Paginacion / Flags)
+pub func bits_set64(reg: U64, pin: U64) -> U64 {
+    let one: U64 = 1
+    let mask: U64 = one << pin
+    return reg | mask
+}
+
+pub func bits_clear64(reg: U64, pin: U64) -> U64 {
+    let one: U64 = 1
+    let mask: U64 = one << pin
+    return reg & (~mask)
+}
+
+pub func bits_toggle64(reg: U64, pin: U64) -> U64 {
+    let one: U64 = 1
+    let mask: U64 = one << pin
+    return reg ^ mask
+}
+
+pub func bits_read64(reg: U64, pin: U64) -> Bool {
+    let one: U64 = 1
+    let shifted: U64 = reg >> pin
+    return (shifted & one) == one
+}

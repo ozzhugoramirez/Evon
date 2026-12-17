@@ -1,0 +1,68 @@
+module vec
+
+extern func malloc(size: I64) -> Ptr
+extern func realloc(p: Ptr, size: I64) -> Ptr
+extern func free(p: Ptr)
+
+pub struct VecF64 {
+    data: Ptr
+    len: I64
+    cap: I64
+}
+
+pub func vec_new(cap: I64) -> VecF64 {
+    mut c = cap
+    when c < 4 { c = 4 }
+    let p = malloc(c * 8)
+    return VecF64(data: p, len: 0, cap: c)
+}
+
+pub func vec_free(v: VecF64) {
+    free(v.data)
+}
+
+pub func vec_push(v: VecF64, val: F64) -> VecF64 {
+    mut d = v.data
+    mut c = v.cap
+    let n = v.len
+    when n >= c {
+        c = c * 2
+        when c < 4 { c = 4 }
+        d = realloc(d, c * 8)
+    }
+    raw {
+        let p = d + (n * 8)
+        *p = val
+    }
+    return VecF64(data: d, len: n + 1, cap: c)
+}
+
+pub func vec_get(v: VecF64, idx: I64) -> F64 {
+    let p = v.data + (idx * 8)
+    return __evon_load_f64(p)
+}
+
+pub func vec_set(v: VecF64, idx: I64, val: F64) {
+    raw {
+        let p = v.data + (idx * 8)
+        *p = val
+    }
+}
+
+pub func vec_sum(v: VecF64) -> F64 {
+    mut acc: F64 = 0.0
+    for i in 0..v.len {
+        acc = acc + vec_get(v, i)
+    }
+    return acc
+}
+
+pub func vec_dot(a: VecF64, b: VecF64) -> F64 {
+    mut n = a.len
+    when b.len < n { n = b.len }
+    mut acc: F64 = 0.0
+    for i in 0..n {
+        acc = acc + (vec_get(a, i) * vec_get(b, i))
+    }
+    return acc
+}

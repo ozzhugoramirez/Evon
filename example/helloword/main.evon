@@ -1,14 +1,12 @@
 use Studio
 
-pub func nombre() -> I64 {
-    mut apellido = "villalba"
-    // El comentario menciona Apellido
-    /* eroro */
-    print("tu Apellido es: ", myapellido)
-    return 0
+pub func Nombre(){
+    print("hellow") 
 }
 
 start {
+
     nombre()
+    
     return 0
 }

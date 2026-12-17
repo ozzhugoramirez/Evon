@@ -1,0 +1,42 @@
+module map
+
+pub struct Map {
+    keys: List
+    vals: List
+}
+
+pub func map_new() -> Map {
+    mut ks: List = []
+    mut vs: List = []
+    return Map(keys: ks, vals: vs)
+}
+
+pub func map_set(m: Map, key: String, val: String) -> Map {
+    mut ks = m.keys
+    mut vs = m.vals
+    ks.push(key)
+    vs.push(val)
+    return Map(keys: ks, vals: vs)
+}
+
+pub func map_get(m: Map, key: String) -> String {
+    mut res = ""
+    let ks = m.keys
+    let vs = m.vals
+    for i in 0..ks.len() {
+        when ks[i] == key {
+            res = vs[i]
+        }
+    }
+    return res
+}
+
+pub func map_has(m: Map, key: String) -> Bool {
+    let ks = m.keys
+    for i in 0..ks.len() {
+        when ks[i] == key {
+            return true
+        }
+    }
+    return false
+}

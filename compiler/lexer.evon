@@ -8,7 +8,7 @@ pub func lex_is_space(ch: String) -> Bool =>
 
 pub func lex_is_symbol(ch: String) -> Bool {
     when ch == "(" || ch == ")" || ch == "{" || ch == "}" || ch == "[" || ch == "]" { return true }
-    when ch == ":" || ch == "," || ch == "." || ch == "=" || ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "%" || ch == "<" || ch == ">" || ch == "!" || ch == "&" || ch == "|" {
+    when ch == ":" || ch == "," || ch == "." || ch == "=" || ch == "+" || ch == "-" || ch == "*" || ch == "/" || ch == "%" || ch == "<" || ch == ">" || ch == "!" || ch == "&" || ch == "|" || ch == "^" || ch == "~" {
         return true
     }
     return false
@@ -16,7 +16,7 @@ pub func lex_is_symbol(ch: String) -> Bool {
 
 pub func lex_is_two_char_op(a, b: String) -> Bool {
     let pair = a + b
-    when pair == "=>" || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == ".." || pair == "&&" || pair == "||" || pair == ">>" {
+    when pair == "=>" || pair == "->" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == ".." || pair == "&&" || pair == "||" || pair == "|>" || pair == "<<" || pair == ">>" {
         return true
     }
     return false

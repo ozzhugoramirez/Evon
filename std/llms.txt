@@ -1,0 +1,129 @@
+# EVON LANGUAGE — OFFICIAL LLM CONTEXT (std/llms.txt)
+# Self-hosted systems programming language compiling to native code via LLVM IR + Clang.
+
+## 1. CORE SYNTAX & PILLARS
+- Entry point: `start { ... return 0 }`
+- Variables: `let x = 10` (immutable), `mut y: I64 = 0` (mutable).
+- Types: `I64`, `I32`, `I16`, `U8`, `U16`, `U32`, `U64`, `U128`, `F64`, `F32`, `Decimal` (literal `12.50d`), `Bool`, `String`, `Ptr`, `List`, `Void`.
+- Functions:
+  - `func name(a, b: I64) -> I64 { return a + b }`
+  - Arrow form: `func double(x: I64) -> I64 => x * 2`
+  - Public module exports: `pub func ...`, `pub struct ...`, `pub action ...`
+- Structs:
+  - Declare: `struct Point { x: I64, y: I64 }` (or `pub struct ...`).
+  - Access fields: `p.x`, `p.y`.
+  - Methods are resolved by module/type prefix (e.g., `vec.new(...)`, `v.push(...)`). No `impl` blocks.
+- Control flow (NO `if`/`else`/`while` keywords):
+  - Guard: `when cond { ... }`
+  - Match / branches:
+    ```evon
+    when x {
+        1 -> { ... }
+        _ -> { ... }
+    }
+    ```
+  - Condition branches:
+    ```evon
+    when {
+        a > b -> { ... }
+        _ -> { ... }
+    }
+    ```
+  - Loops: `for i in 0..10 { }`, `for i in 0..=10 { }`, `for ch in text { }`, `for cond { }`, `for { break }`.
+- Transactional Architecture:
+  - `state Name { mut field: I64 = 0 }` (persistent binary `.evon/state.axm` + `.evon/ledger.wal`).
+  - `rule Name { deny State.field < 0 }` / `require ...` (enforces invariants with automatic rollback on violation).
+  - `action name(...) { ... }` (mutating / side-effecting function).
+- Memory & Safety Rules (IMPORTANT FOR CODEGEN):
+  - `String` and `List` are runtime-managed (do NOT call `.free()` on them).
+  - `VecF64`, `Matrix`, `Bytes`, `Buffer`, `mem.alloc`, and `arena.create` use manual memory; release them with `.free()` / `mem.dealloc()` / `arena.destroy()` (prefer `defer`).
+  - `raw { ... }` is REQUIRED for raw pointer dereference (`*p`, `*p = v`).
+  - **Value-return collections:** `v.push(...)`, `b.push(...)`, and `m.set(...)` return the updated struct by value (internal buffer may `realloc`). ALWAYS declare `mut` and reassign:
+    ```evon
+    mut v = vec.new(4)
+    defer v.free()
+    v = v.push(10.5)
+    v = v.push(20.0)
+    ```
+  - **NO method chaining:** Do NOT write `v.push(1.0).push(2.0)`. Call one method per statement.
+  - **`Result` type:** Returned by `net.*` and `process.exec`; currently an opaque stdlib type (no `Ok(v)`/`Err(e)` destructuring syntax yet).
+- Operators:
+  - Pipe: `val |> fn1 |> fn2(arg2)` (passes left value as 1st argument).
+  - Bitwise: `&`, `|`, `^`, `~`, `<<`, `>>` (works on `I64`, `I16`, `U8`, `U16`, `U32`, `U64`, `U128`).
+- Print formatting (`use Studio`):
+  - Variables & struct/state fields: `print("x={x}, hex={x:x}, ptr={p:p}, trunc={s:.5}")`
+  - Expressions / method calls: ALWAYS use positional `{}` -> `print("val={}", v.get(0))` (do NOT put `v.get(0)` inside `{...}`).
+- C / C++ Interop:
+  - Declare `extern func foo(p: Ptr, n: I64) -> F64` in Evon, implement `extern "C"` in `.cpp`/`.c`.
+  - Build/run in one command: `evon run main.evon motor.cpp` or `evon build main.evon motor.o`.
+
+## 2. STANDARD LIBRARY (`use <module>`)
+
+### Studio (`use Studio`)
+- `print(texto: String)` (supports interpolation and variadic formatting)
+- `write_raw(texto: String)`
+- `eprint(texto: String)`
+- `input(prompt: String) -> String`
+- `clear()`
+
+### bits (`use bits`) — Hardware & bit manipulation
+- `bits.set(reg: U8, pin: U8) -> U8` | `bits.clear(reg: U8, pin: U8) -> U8` | `bits.toggle(reg: U8, pin: U8) -> U8` | `bits.read(reg: U8, pin: U8) -> Bool`
+- `bits.set32(reg: U32, pin: U32) -> U32` | `bits.clear32` | `bits.toggle32` | `bits.read32`
+- `bits.set64(reg: U64, pin: U64) -> U64` | `bits.clear64` | `bits.toggle64` | `bits.read64`
+
+### mem (`use mem`) — Manual memory
+- `mem.alloc(bytes: I64) -> Ptr` | `mem.alloc_zero(count: I64, size: I64) -> Ptr`
+- `mem.resize(p: Ptr, bytes: I64) -> Ptr` | `mem.dealloc(p: Ptr)`
+- `mem.copy(dst: Ptr, src: Ptr, bytes: I64) -> Ptr` | `mem.fill(p: Ptr, byte_val: I64, bytes: I64) -> Ptr` | `mem.zero(p: Ptr, bytes: I64) -> Ptr`
+
+### arena (`use arena`) — Linear arena allocator
+- `arena.create(capacity: I64) -> Ptr` | `arena.reserve(a: Ptr, bytes: I64) -> Ptr`
+- `arena.used(a: Ptr) -> I64` | `arena.reset(a: Ptr)` | `arena.destroy(a: Ptr)`
+
+### vec (`use vec`) — Contiguous F64 vector (`struct VecF64 { data: Ptr, len: I64, cap: I64 }`)
+- `vec.new(cap: I64) -> VecF64`
+- `v.push(val: F64) -> VecF64` (reassign: `v = v.push(x)`) | `v.get(idx: I64) -> F64` | `v.set(idx: I64, val: F64)`
+- `v.sum() -> F64` | `v.dot(b: VecF64) -> F64` | `v.free()`
+
+### matrix (`use matrix`) — Contiguous F64 2D matrix (`struct Matrix`)
+- `matrix.new(rows: I64, cols: I64) -> Matrix`
+- `m.set(r: I64, c: I64, val: F64)` | `m.get(r: I64, c: I64) -> F64` | `a.mul(b: Matrix) -> Matrix` | `m.free()`
+
+### bytes (`use bytes`) — Dynamic byte buffer (`struct Bytes`)
+- `bytes.new(cap: I64) -> Bytes`
+- `b.push(val: U8) -> Bytes` (reassign: `b = b.push(x)`) | `b.get(idx: I64) -> U8` | `b.set(idx: I64, val: U8)` | `b.free()`
+
+### buffer (`use buffer`) — Typed raw memory buffer (`struct Buffer`)
+- `buffer.new(len: I64, elem_size: I64) -> Buffer` | `b.free()`
+- `b.set_u8(idx: I64, val: U8)` / `b.get_u8(idx: I64) -> U8`
+- `b.set_i16(idx: I64, val: I16)` / `b.get_i16(idx: I64) -> I16`
+- `b.set_f32(idx: I64, val: F32)` / `b.get_f32(idx: I64) -> F32`
+- `b.set_f64(idx: I64, val: F64)` / `b.get_f64(idx: I64) -> F64`
+
+### map (`use map`) — String key-value map (`struct Map`)
+- `map.new() -> Map` | `m.set(key: String, val: String) -> Map` (reassign: `m = m.set(k, v)`) | `m.get(key: String) -> String` | `m.has(key: String) -> Bool`
+
+### str (`use str`) — String helpers
+- `str.is_empty(s: String) -> Bool` | `str.contains(haystack, needle: String) -> Bool`
+- `str.starts_with(s, prefix: String) -> Bool` | `str.repeat(s: String, times: I64) -> String`
+
+### math (`use math`)
+- `math.pi() -> F64` | `math.e() -> F64` | `math.abs_f64(x: F64) -> F64` | `math.es_par(n: I64) -> Bool`
+
+### fs (`use fs`) & fs_native (`use fs_native`)
+- `fs.exists(path: String) -> Bool` | `fs.mkdir(path: String) -> I32` | `fs.delete(path: String) -> Bool`
+- `fs.read(path: String, max_bytes: I64) -> String` | `fs.write(path, content: String) -> Bool` | `fs.append(path, content: String) -> Bool`
+- `fs_native.read_file(path: String, max_bytes: I64) -> String` | `fs_native.write_file(path, content: String) -> I64`
+
+### sys (`use sys`) & process (`use process`)
+- `sys.exec(cmd: String) -> I32` | `sys.env(name: String) -> String` | `sys.sleep(secs: I32)`
+- `sys.unix_time() -> I64` | `sys.argc() -> I64` | `sys.argv(idx: I64) -> String`
+- `process.exec(cmd: String, args: List) -> Result`
+
+### hw.serial (`use hw.serial`) — UART / Arduino
+- `serial.open(port: String) -> I32` | `serial.write(fd: I32, msg: String) -> I64`
+- `serial.read(fd: I32, max_bytes: I64) -> String` | `serial.close(fd: I32) -> I32`
+
+### net (`use net`)
+- `net.http_get(url: String) -> Result` | `net.http_post(url, content_type, body: String) -> Result`
+- `net.tcp_request(addr, payload: String) -> Result` | `net.udp_send(addr, payload: String) -> Result`

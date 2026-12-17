@@ -1,0 +1,67 @@
+module buffer
+
+extern func malloc(size: I64) -> Ptr
+extern func free(p: Ptr)
+
+pub struct Buffer {
+    data: Ptr
+    len: I64
+    elem_size: I64
+}
+
+pub func buf_new(len: I64, elem_size: I64) -> Buffer {
+    let p = malloc(len * elem_size)
+    return Buffer(data: p, len: len, elem_size: elem_size)
+}
+
+pub func buf_free(b: Buffer) {
+    free(b.data)
+}
+
+pub func buf_set_u8(b: Buffer, idx: I64, val: U8) {
+    raw {
+        let p = b.data + idx
+        *p = val
+    }
+}
+
+pub func buf_get_u8(b: Buffer, idx: I64) -> U8 {
+    let p = b.data + idx
+    return __evon_load_u8(p)
+}
+
+pub func buf_set_i16(b: Buffer, idx: I64, val: I16) {
+    raw {
+        let p = b.data + (idx * 2)
+        *p = val
+    }
+}
+
+pub func buf_get_i16(b: Buffer, idx: I64) -> I16 {
+    let p = b.data + (idx * 2)
+    return __evon_load_i16(p)
+}
+
+pub func buf_set_f32(b: Buffer, idx: I64, val: F32) {
+    raw {
+        let p = b.data + (idx * 4)
+        *p = val
+    }
+}
+
+pub func buf_get_f32(b: Buffer, idx: I64) -> F32 {
+    let p = b.data + (idx * 4)
+    return __evon_load_f32(p)
+}
+
+pub func buf_set_f64(b: Buffer, idx: I64, val: F64) {
+    raw {
+        let p = b.data + (idx * 8)
+        *p = val
+    }
+}
+
+pub func buf_get_f64(b: Buffer, idx: I64) -> F64 {
+    let p = b.data + (idx * 8)
+    return __evon_load_f64(p)
+}

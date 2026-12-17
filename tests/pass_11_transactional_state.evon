@@ -1,0 +1,56 @@
+use Studio
+
+state Cuenta {
+    mut saldo: I64 = 100
+    mut limite: Decimal = 250.00d
+}
+
+rule ReglasCuenta {
+    deny Cuenta.saldo < 0
+    require Cuenta.saldo <= 500
+    deny Cuenta.limite < 0.00d
+}
+
+action retirar(monto: I64) {
+    Cuenta.saldo = Cuenta.saldo - monto
+}
+
+action depositar(monto: I64) {
+    Cuenta.saldo = Cuenta.saldo + monto
+}
+
+action ajustar_limite(nuevo: Decimal) {
+    Cuenta.limite = nuevo
+}
+
+start {
+    // Asegurar estado inicial limpio (por si existe .evon/state.axm previo)
+    Cuenta.saldo = 100
+    Cuenta.limite = 250.00d
+
+    // 1. Transaccion valida: 100 - 30 = 70 (commit)
+    retirar(30)
+    when Cuenta.saldo != 70 { return 1 }
+
+    // 2. Viola 'deny Cuenta.saldo < 0': 70 - 200 = -130 -> rollback a 70
+    retirar(200)
+    when Cuenta.saldo != 70 { return 2 }
+
+    // 3. Viola 'require Cuenta.saldo <= 500': 70 + 1000 = 1070 -> rollback a 70
+    depositar(1000)
+    when Cuenta.saldo != 70 { return 3 }
+
+    // 4. Transaccion valida hasta el tope: 70 + 430 = 500 (commit)
+    depositar(430)
+    when Cuenta.saldo != 500 { return 4 }
+
+    // 5. Rollback en Decimal: -10.50d viola 'deny Cuenta.limite < 0.00d'
+    ajustar_limite(-10.50d)
+    when Cuenta.limite != 250.00d { return 5 }
+
+    // 6. Commit valido en Decimal
+    ajustar_limite(125.75d)
+    when Cuenta.limite != 125.75d { return 6 }
+
+    return 0
+}

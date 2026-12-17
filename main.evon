@@ -5,6 +5,15 @@ use memory.lock
 
 extern func system(cmd: String) -> I32
 
+func is_evon_file(s: String) -> Bool {
+    let n = s.len()
+    when n < 5 { return false }
+    when s[n - 5] == "." && s[n - 4] == "e" && s[n - 3] == "v" && s[n - 2] == "o" && s[n - 1] == "n" {
+        return true
+    }
+    return false
+}
+
 start {
     let evon_version = "0.8.0"
     let n_args = argc()
@@ -17,9 +26,10 @@ start {
             print("  evon new <proyecto>")
             print("  evon new --lib <libreria>")
             print("  evon install [paquete]         (sin args: instala libreria local en ~/.evon/lib/pkg/)")
-            print("  evon run [archivo.evon]        (por defecto: evon.toml o main.evon)")
-            print("  evon build [archivo.evon] [-o <binario>]")
+            print("  evon run [archivo.evon] [extra.cpp|.c|.o]")
+            print("  evon build [archivo.evon] [extra.cpp|.c|.o] [-o <binario>]")
             print("  evon test [carpeta]            (por defecto: tests/)")
+            print("  evon context [--std]           (exporta contexto para LLMs: std/llms.txt + nodes.lock)")
             print("  evon std <lock|restore>")
             print("  evon status")
             print("  evon fix")
@@ -31,6 +41,11 @@ start {
         }
         cmd == "upgrade" -> {
             build.evon_upgrade(evon_version)
+        }
+        cmd == "context" -> {
+            let only_std = argv(2) == "--std"
+            let rc = build.evon_context(only_std)
+            return rc
         }
         cmd == "install" -> {
             let pkg_arg = argv(2)
@@ -130,13 +145,35 @@ start {
             lock.lock_fix(".evon/nodes.lock")
         }
         cmd == "build" -> {
-            let input_file = argv(2)
-            let flag = argv(3)
-            let custom_out = argv(4)
+            mut input_file = ""
+            mut custom_out = ""
+            mut extra_inputs = ""
+            mut skip_next = false
 
+            for k in 2..n_args {
+                when skip_next {
+                    skip_next = false
+                    continue
+                }
+                let arg = argv(k)
+                when {
+                    arg == "-o" && k + 1 < n_args -> {
+                        custom_out = argv(k + 1)
+                        skip_next = true
+                    }
+                    is_evon_file(arg) && input_file == "" -> {
+                        input_file = arg
+                    }
+                    arg != "" -> {
+                        extra_inputs = extra_inputs + arg + "|"
+                    }
+                }
+            }
+
+            build.set_extra_inputs(extra_inputs)
             print("=== EVON SELF-HOSTING COMPILER ===")
             when {
-                input_file != "" && flag == "-o" && custom_out != "" -> {
+                input_file != "" && custom_out != "" -> {
                     let ir_file = custom_out + ".ll"
                     let rc = build.build_file(input_file, ir_file, custom_out)
                     when rc == 0 {
@@ -153,15 +190,30 @@ start {
             }
         }
         cmd == "run" -> {
-            mut input_file = argv(2)
+            mut input_file = ""
+            mut extra_inputs = ""
+
+            for k in 2..n_args {
+                let arg = argv(k)
+                when {
+                    is_evon_file(arg) && input_file == "" -> {
+                        input_file = arg
+                    }
+                    arg != "" -> {
+                        extra_inputs = extra_inputs + arg + "|"
+                    }
+                }
+            }
+
             when input_file == "" {
                 input_file = build.toml_get_entry()
             }
+            build.set_extra_inputs(extra_inputs)
             build.run_cached(input_file)
         }
         _ -> {
             print("[ERROR] Comando desconocido: " + cmd)
-            print("Usa: evon new | evon install | evon run | evon build | evon test | evon std | evon status | evon fix | evon upgrade")
+            print("Usa: evon new | evon install | evon run | evon build | evon test | evon context | evon std | evon status | evon fix | evon upgrade")
         }
     }
 }

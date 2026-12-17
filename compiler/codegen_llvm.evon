@@ -27,7 +27,9 @@ pub func ll_header() -> String {
     h = h + "@.fmt_dec = private unnamed_addr constant [12 x i8] c\"%lld.%04lld\\00\"\n"
     h = h + "@.fmt_dec_neg = private unnamed_addr constant [13 x i8] c\"-%lld.%04lld\\00\"\n"
     h = h + "@.fmt_ptr = private unnamed_addr constant [3 x i8] c\"%p\\00\"\n"
+    h = h + "@.fmt_raw_u64 = private unnamed_addr constant [5 x i8] c\"%llu\\00\"\n"
     h = h + "@.fmt_hex = private unnamed_addr constant [7 x i8] c\"0x%llx\\00\"\n"
+    h = h + "@.fmt_hex128 = private unnamed_addr constant [14 x i8] c\"0x%llx%016llx\\00\"\n"
     h = h + "@.fmt_trunc = private unnamed_addr constant [5 x i8] c\"%.*s\\00\"\n"
     h = h + "@.evon_empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n"
     h = h + "@.str_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n"
@@ -138,12 +140,59 @@ pub func ll_header() -> String {
     h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.fmt_ptr, ptr %p)\n"
     h = h + "  ret ptr %buf\n"
     h = h + "}\n\n"
+    h = h + "define ptr @__evon_u128_to_str(i128 %v) nounwind {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 48)\n"
+    h = h + "  %end_p = getelementptr inbounds i8, ptr %buf, i64 47\n"
+    h = h + "  store i8 0, ptr %end_p\n"
+    h = h + "  %is_zero = icmp eq i128 %v, 0\n"
+    h = h + "  br i1 %is_zero, label %ret_zero, label %loop_init\n"
+    h = h + "ret_zero:\n"
+    h = h + "  %z_p = getelementptr inbounds i8, ptr %buf, i64 46\n"
+    h = h + "  store i8 48, ptr %z_p\n"
+    h = h + "  ret ptr %z_p\n"
+    h = h + "loop_init:\n"
+    h = h + "  br label %loop\n"
+    h = h + "loop:\n"
+    h = h + "  %cur = phi i128 [ %v, %loop_init ], [ %q, %loop ]\n"
+    h = h + "  %idx = phi i64 [ 46, %loop_init ], [ %next_idx, %loop ]\n"
+    h = h + "  %rem = urem i128 %cur, 10\n"
+    h = h + "  %q = udiv i128 %cur, 10\n"
+    h = h + "  %rem8 = trunc i128 %rem to i8\n"
+    h = h + "  %ch = add i8 %rem8, 48\n"
+    h = h + "  %slot = getelementptr inbounds i8, ptr %buf, i64 %idx\n"
+    h = h + "  store i8 %ch, ptr %slot\n"
+    h = h + "  %done = icmp eq i128 %q, 0\n"
+    h = h + "  %next_idx = sub i64 %idx, 1\n"
+    h = h + "  br i1 %done, label %exit, label %loop\n"
+    h = h + "exit:\n"
+    h = h + "  ret ptr %slot\n"
+    h = h + "}\n\n"
+    h = h + "define ptr @__evon_u128_to_hex(i128 %v) nounwind {\n"
+    h = h + "entry:\n"
+    h = h + "  %buf = call ptr @malloc(i64 40)\n"
+    h = h + "  %hi128 = lshr i128 %v, 64\n"
+    h = h + "  %hi = trunc i128 %hi128 to i64\n"
+    h = h + "  %lo = trunc i128 %v to i64\n"
+    h = h + "  %hi_zero = icmp eq i64 %hi, 0\n"
+    h = h + "  br i1 %hi_zero, label %only_lo, label %both\n"
+    h = h + "only_lo:\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 40, ptr @.fmt_hex, i64 %lo)\n"
+    h = h + "  ret ptr %buf\n"
+    h = h + "both:\n"
+    h = h + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 40, ptr @.fmt_hex128, i64 %hi, i64 %lo)\n"
+    h = h + "  ret ptr %buf\n"
+    h = h + "}\n\n"
+    h = h + "define i8 @__evon_load_u8(ptr %p) nounwind {\nentry:\n  %v = load i8, ptr %p\n  ret i8 %v\n}\n\n"
+    h = h + "define i16 @__evon_load_i16(ptr %p) nounwind {\nentry:\n  %v = load i16, ptr %p\n  ret i16 %v\n}\n\n"
+    h = h + "define float @__evon_load_f32(ptr %p) nounwind {\nentry:\n  %v = load float, ptr %p\n  ret float %v\n}\n\n"
+    h = h + "define double @__evon_load_f64(ptr %p) nounwind {\nentry:\n  %v = load double, ptr %p\n  ret double %v\n}\n\n"
     return h
 }
 
 pub func ll_zero(ll_type: String) -> String {
     when ll_type == "ptr" { return "null" }
-    when ll_type == "double" { return "0.0" }
+    when ll_type == "double" || ll_type == "float" { return "0.0" }
     when ll_type.len() > 0 {
         when ll_type[0] == "%" { return "zeroinitializer" }
     }
@@ -271,6 +320,11 @@ pub func ll_binop_i64(dst_reg, op, lhs, rhs: String) -> String {
     when op == "*" { llvm_op = "mul" }
     when op == "/" { llvm_op = "sdiv" }
     when op == "%" { llvm_op = "srem" }
+    when op == "&" { llvm_op = "and" }
+    when op == "|" { llvm_op = "or" }
+    when op == "^" { llvm_op = "xor" }
+    when op == "<<" { llvm_op = "shl" }
+    when op == ">>" { llvm_op = "ashr" }
     return "  " + dst_reg + " = " + llvm_op + " i64 " + lhs + ", " + rhs + "\n"
 }
 
@@ -307,6 +361,56 @@ pub func ll_ptr_to_str(dst_reg, val_reg: String) -> String =>
 pub func ll_dec_to_str(dst_reg, val_reg: String) -> String =>
     "  " + dst_reg + " = call ptr @__evon_dec_to_str(i64 " + val_reg + ")\n"
 
+pub func ll_fptrunc_f64_f32(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = fptrunc double " + val_expr + " to float\n"
+
+pub func ll_fpext_f32_f64(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = fpext float " + val_expr + " to double\n"
+
+pub func ll_sitofp_i64_f32(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = sitofp i64 " + val_expr + " to float\n"
+
+pub func ll_binop_f32(dst_reg, op, lhs, rhs: String) -> String {
+    mut llvm_op = "fadd"
+    when op == "-" { llvm_op = "fsub" }
+    when op == "*" { llvm_op = "fmul" }
+    when op == "/" { llvm_op = "fdiv" }
+    return "  " + dst_reg + " = " + llvm_op + " float " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_cmp_f32(dst_reg, op, lhs, rhs: String) -> String {
+    mut pred = "oeq"
+    when op == "!=" { pred = "one" }
+    when op == "<" { pred = "olt" }
+    when op == ">" { pred = "ogt" }
+    when op == "<=" { pred = "ole" }
+    when op == ">=" { pred = "oge" }
+    return "  " + dst_reg + " = fcmp " + pred + " float " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_neg_f32(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = fsub float 0.0, " + val_expr + "\n"
+
+pub func ll_sext_i16_i64(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = sext i16 " + val_expr + " to i64\n"
+
+pub func ll_binop_i16(dst_reg, op, lhs, rhs: String) -> String {
+    mut llvm_op = "add"
+    when op == "-" { llvm_op = "sub" }
+    when op == "*" { llvm_op = "mul" }
+    when op == "/" { llvm_op = "sdiv" }
+    when op == "%" { llvm_op = "srem" }
+    when op == "&" { llvm_op = "and" }
+    when op == "|" { llvm_op = "or" }
+    when op == "^" { llvm_op = "xor" }
+    when op == "<<" { llvm_op = "shl" }
+    when op == ">>" { llvm_op = "ashr" }
+    return "  " + dst_reg + " = " + llvm_op + " i16 " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_neg_i16(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = sub i16 0, " + val_expr + "\n"
+
 pub func ll_binop_f64(dst_reg, op, lhs, rhs: String) -> String {
     mut llvm_op = "fadd"
     when op == "-" { llvm_op = "fsub" }
@@ -318,8 +422,86 @@ pub func ll_binop_f64(dst_reg, op, lhs, rhs: String) -> String {
 pub func ll_neg_i64(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = sub i64 0, " + val_expr + "\n"
 
+pub func ll_bitnot(dst_reg, ll_ty, val_expr: String) -> String =>
+    "  " + dst_reg + " = xor " + ll_ty + " " + val_expr + ", -1\n"
+
 pub func ll_neg_f64(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = fsub double 0.0, " + val_expr + "\n"
+
+pub func ll_trunc_i64(dst_reg, dst_ty, val_expr: String) -> String =>
+    "  " + dst_reg + " = trunc i64 " + val_expr + " to " + dst_ty + "\n"
+
+pub func ll_zext_to_i64(dst_reg, src_ty, val_expr: String) -> String =>
+    "  " + dst_reg + " = zext " + src_ty + " " + val_expr + " to i64\n"
+
+pub func ll_zext_i64_i128(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = zext i64 " + val_expr + " to i128\n"
+
+pub func ll_binop_uint(dst_reg, ll_ty, op, lhs, rhs: String) -> String {
+    mut llvm_op = "add"
+    when op == "-" { llvm_op = "sub" }
+    when op == "*" { llvm_op = "mul" }
+    when op == "/" { llvm_op = "udiv" }
+    when op == "%" { llvm_op = "urem" }
+    when op == "&" { llvm_op = "and" }
+    when op == "|" { llvm_op = "or" }
+    when op == "^" { llvm_op = "xor" }
+    when op == "<<" { llvm_op = "shl" }
+    when op == ">>" { llvm_op = "lshr" }
+    return "  " + dst_reg + " = " + llvm_op + " " + ll_ty + " " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_cmp_uint(dst_reg, ll_ty, op, lhs, rhs: String) -> String {
+    mut pred = "eq"
+    when op == "!=" { pred = "ne" }
+    when op == "<" { pred = "ult" }
+    when op == ">" { pred = "ugt" }
+    when op == "<=" { pred = "ule" }
+    when op == ">=" { pred = "uge" }
+    return "  " + dst_reg + " = icmp " + pred + " " + ll_ty + " " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_u64_to_str(dst_reg, val_reg: String) -> String {
+    mut out = "  " + dst_reg + " = call ptr @malloc(i64 32)\n"
+    out = out + "  call i32 (ptr, i64, ptr, ...) @snprintf(ptr " + dst_reg + ", i64 32, ptr @.fmt_raw_u64, i64 " + val_reg + ")\n"
+    return out
+}
+
+pub func ll_u128_to_str(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_u128_to_str(i128 " + val_reg + ")\n"
+
+pub func ll_u128_to_hex(dst_reg, val_reg: String) -> String =>
+    "  " + dst_reg + " = call ptr @__evon_u128_to_hex(i128 " + val_reg + ")\n"
+
+pub func ll_trunc_i64_i8(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = trunc i64 " + val_expr + " to i8\n"
+
+pub func ll_zext_i8_i64(dst_reg, val_expr: String) -> String =>
+    "  " + dst_reg + " = zext i8 " + val_expr + " to i64\n"
+
+pub func ll_binop_u8(dst_reg, op, lhs, rhs: String) -> String {
+    mut llvm_op = "add"
+    when op == "-" { llvm_op = "sub" }
+    when op == "*" { llvm_op = "mul" }
+    when op == "/" { llvm_op = "udiv" }
+    when op == "%" { llvm_op = "urem" }
+    when op == "&" { llvm_op = "and" }
+    when op == "|" { llvm_op = "or" }
+    when op == "^" { llvm_op = "xor" }
+    when op == "<<" { llvm_op = "shl" }
+    when op == ">>" { llvm_op = "lshr" }
+    return "  " + dst_reg + " = " + llvm_op + " i8 " + lhs + ", " + rhs + "\n"
+}
+
+pub func ll_cmp_u8(dst_reg, op, lhs, rhs: String) -> String {
+    mut pred = "eq"
+    when op == "!=" { pred = "ne" }
+    when op == "<" { pred = "ult" }
+    when op == ">" { pred = "ugt" }
+    when op == "<=" { pred = "ule" }
+    when op == ">=" { pred = "uge" }
+    return "  " + dst_reg + " = icmp " + pred + " i8 " + lhs + ", " + rhs + "\n"
+}
 
 pub func ll_sitofp_i64_f64(dst_reg, val_expr: String) -> String =>
     "  " + dst_reg + " = sitofp i64 " + val_expr + " to double\n"
@@ -355,6 +537,9 @@ pub func ll_cmp_f64(dst_reg, op, lhs, rhs: String) -> String {
 
 pub func ll_cmp_i64(dst_reg, op, lhs, rhs: String) -> String =>
     ll_cmp_typed(dst_reg, "i64", op, lhs, rhs)
+
+pub func ll_cmp_i16(dst_reg, op, lhs, rhs: String) -> String =>
+    ll_cmp_typed(dst_reg, "i16", op, lhs, rhs)
 
 pub func ll_strlen(dst_reg, str_reg: String) -> String =>
     "  " + dst_reg + " = call i64 @strlen(ptr " + str_reg + ")\n"

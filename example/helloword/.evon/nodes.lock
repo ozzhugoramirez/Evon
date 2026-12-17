@@ -2,27 +2,17 @@
 project "evon_project"
 
 file "main.evon" {
-    hash: "evon:162529f40df87d0c"
+    hash: "evon:0767abb3303d3ba6"
 }
 
 node "evon-evon:1c1c0f8b2d62b344" {
     kind: 0x0204
     code: "func"
-    sym: "nombre"
+    sym: "Nombre"
+    alias_from: "nombre"
     file: "main.evon"
     pub: true
-    hash: "evon:2b5b1deb2dcb90e5"
-    body_hash: "evon:0e5351021fa95bbe"
-}
-
-node "evon-evon:0d22f2222bb00d67" {
-    kind: 0x0306
-    code: "var"
-    sym: "apellido"
-    alias_from: "myapellido"
-    file: "main.evon"
-    pub: false
-    hash: "evon:04566f07080c5fd3"
-    body_hash: "evon:12b8c4c62f5fe857"
+    hash: "evon:0e9e96e202247dc7"
+    body_hash: "evon:1f82e65d0fb410a7"
 }
 

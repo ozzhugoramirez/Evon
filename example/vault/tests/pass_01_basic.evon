@@ -1,0 +1,9 @@
+use Studio
+use vault
+
+start {
+    let r = vault.double(21)
+    print("[TEST vault] resultado: " + r)
+    when r != 42 { return 1 }
+    return 0
+}

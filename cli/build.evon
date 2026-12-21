@@ -1,7 +1,8 @@
 module build
 
 use Studio
-use fs_native
+use fs
+use cli
 use compiler.token
 use memory.lock
 use compiler.lexer
@@ -14,11 +15,23 @@ extern func access(path: String, mode: I64) -> I32
 state BuildGraph {
     mut visited: String = ""
     mut extra_inputs: String = ""
+    mut auto_native: String = ""
+    mut auto_ldflags: String = ""
     mut use_cxx_linker: Bool = false
+    mut no_std: Bool = false
+    mut target_triple: String = ""
 }
 
 pub action set_extra_inputs(inputs: String) {
     BuildGraph.extra_inputs = inputs
+}
+
+pub action set_no_std(v: Bool) {
+    BuildGraph.no_std = v
+}
+
+pub action set_target(t: String) {
+    BuildGraph.target_triple = t
 }
 
 func str_contains(haystack, needle: String) -> Bool {
@@ -62,6 +75,46 @@ func str_trim_nl(s: String) -> String {
     return out
 }
 
+func str_trim_ws(s: String) -> String {
+    let n = s.len()
+    mut start = 0
+    for i in 0..n {
+        let ch = s[i]
+        when ch != " " && ch != "\t" && ch != "\r" && ch != "\n" {
+            break
+        }
+        start = start + 1
+    }
+    mut end = n
+    for step in 0..n {
+        when end <= start { break }
+        let ch = s[end - 1]
+        when ch != " " && ch != "\t" && ch != "\r" && ch != "\n" {
+            break
+        }
+        end = end - 1
+    }
+    mut out = ""
+    for k in start..end {
+        out = out + s[k]
+    }
+    return out
+}
+
+func extract_dep_key(line: String) -> String {
+    mut key = ""
+    mut found_eq = false
+    for ch in line {
+        when ch == "=" {
+            found_eq = true
+            break
+        }
+        key = key + ch
+    }
+    when !found_eq { return "" }
+    return str_trim_ws(key)
+}
+
 func lookup_rename(tbl, key: String) -> String {
     let needle = "|" + key + ":"
     let n = tbl.len()
@@ -91,9 +144,82 @@ func lookup_rename(tbl, key: String) -> String {
     return ""
 }
 
+action add_auto_native(path: String) {
+    when path == "" { return }
+    when access(path, 0) != 0 { return }
+    when !str_contains("|" + BuildGraph.auto_native, "|" + path + "|") {
+        BuildGraph.auto_native = BuildGraph.auto_native + path + "|"
+    }
+}
+
+action add_auto_ldflags(flags: String) {
+    let t = str_trim_ws(flags)
+    when t == "" { return }
+    when !str_contains(" " + BuildGraph.auto_ldflags + " ", " " + t + " ") {
+        when {
+            BuildGraph.auto_ldflags == "" -> { BuildGraph.auto_ldflags = t }
+            _ -> { BuildGraph.auto_ldflags = BuildGraph.auto_ldflags + " " + t }
+        }
+    }
+}
+
+action collect_toml_native_sources(toml_path, base_dir: String) {
+    when access(toml_path, 0) != 0 { return }
+    let src = fs.read(toml_path, 65536) + "\n"
+    let pkg_ld = lock.lock_extract_quoted_after(src, "ldflags = ")
+    when pkg_ld != "" {
+        add_auto_ldflags(pkg_ld)
+    }
+    mut in_native = false
+    mut line = ""
+
+    for ch in src {
+        when {
+            ch == "\n" || ch == "\r" -> {
+                let t = str_trim_ws(line)
+                when t.len() > 0 {
+                    when {
+                        t[0] == "[" -> {
+                            in_native = t == "[native]"
+                        }
+                        in_native && str_contains(t, "sources") && str_contains(t, "[") -> {
+                            mut in_q = false
+                            mut item = ""
+                            for c2 in t {
+                                when {
+                                    c2 == "\"" -> {
+                                        when {
+                                            in_q -> {
+                                                when item.len() > 0 {
+                                                    mut full = item
+                                                    when base_dir != "" { full = base_dir + "/" + item }
+                                                    add_auto_native(full)
+                                                }
+                                                item = ""
+                                                in_q = false
+                                            }
+                                            _ -> {
+                                                in_q = true
+                                                item = ""
+                                            }
+                                        }
+                                    }
+                                    in_q -> { item = item + c2 }
+                                }
+                            }
+                        }
+                    }
+                }
+                line = ""
+            }
+            _ -> { line = line + ch }
+        }
+    }
+}
+
 action prepare_native_inputs() -> String {
     BuildGraph.use_cxx_linker = false
-    let extra = BuildGraph.extra_inputs
+    let extra = BuildGraph.extra_inputs + BuildGraph.auto_native
     when extra == "" { return "" }
 
     system("mkdir -p .evon/cache")
@@ -109,20 +235,18 @@ action prepare_native_inputs() -> String {
                         str_ends_with(cur, ".cpp") || str_ends_with(cur, ".cc") || str_ends_with(cur, ".cxx") -> {
                             BuildGraph.use_cxx_linker = true
                             let obj_p = ".evon/cache/ext_" + idx + ".o"
-                            print("[evon_self] Compilando C++: " + cur)
                             let rc_cpp = system("clang++ -O2 -c " + cur + " -o " + obj_p)
                             when rc_cpp != 0 {
-                                print("[evon_self] Error al compilar C++: " + cur)
+                                print(cli.red("error:") + " failed to compile C++: " + cur)
                                 exit(1)
                             }
                             link_args = link_args + " " + obj_p
                         }
                         str_ends_with(cur, ".c") -> {
                             let obj_p = ".evon/cache/ext_" + idx + ".o"
-                            print("[evon_self] Compilando C: " + cur)
                             let rc_c = system("clang -O2 -c " + cur + " -o " + obj_p)
                             when rc_c != 0 {
-                                print("[evon_self] Error al compilar C: " + cur)
+                                print(cli.red("error:") + " failed to compile C: " + cur)
                                 exit(1)
                             }
                             link_args = link_args + " " + obj_p
@@ -142,7 +266,7 @@ action prepare_native_inputs() -> String {
 }
 
 action hash_extra_inputs() -> String {
-    let extra = BuildGraph.extra_inputs
+    let extra = BuildGraph.extra_inputs + BuildGraph.auto_native
     when extra == "" { return "" }
     mut acc: String = extra
     mut cur: String = ""
@@ -152,7 +276,7 @@ action hash_extra_inputs() -> String {
                 when cur.len() > 0 {
                     when access(cur, 0) == 0 {
                         when str_ends_with(cur, ".cpp") || str_ends_with(cur, ".cc") || str_ends_with(cur, ".cxx") || str_ends_with(cur, ".c") {
-                            let c_src = fs_native.read_file(cur, 524288)
+                            let c_src = fs.read(cur, 524288)
                             acc = acc + "|" + lock.lock_hash(c_src)
                         }
                     }
@@ -178,7 +302,7 @@ action apply_renames_and_warn(tokens: List, renames: String) -> List {
             let canon = token.tok_canonical_name(token.tok_id_from_word(v))
             when canon != "" {
                 when !str_contains(warned, "|kw:" + v + "|") {
-                    print("[EVON KEYWORD] '" + v + "' fue reemplazada por '" + canon + "'. Ejecuta 'evon fix' para actualizar.")
+                    print(cli.yellow("warn:") + " '" + v + "' -> '" + canon + "' " + cli.dim("(run 'evon fix')"))
                     warned = warned + "kw:" + v + "|"
                 }
                 out.push(id + ":" + canon)
@@ -190,7 +314,7 @@ action apply_renames_and_warn(tokens: List, renames: String) -> List {
             let mapped = lookup_rename(renames, v)
             when mapped != "" {
                 when !str_contains(warned, "|sym:" + v + "|") {
-                    print("[EVON RENAME] '" + v + "' fue renombrado a '" + mapped + "'. Ejecuta 'evon fix' para actualizar.")
+                    print(cli.yellow("warn:") + " '" + v + "' -> '" + mapped + "' " + cli.dim("(run 'evon fix')"))
                     warned = warned + "sym:" + v + "|"
                 }
                 out.push("44:" + mapped)
@@ -203,9 +327,21 @@ action apply_renames_and_warn(tokens: List, renames: String) -> List {
     return out
 }
 
+pub action toml_get_name() -> String {
+    when access("evon.toml", 0) != 0 { return "" }
+    let src = fs.read("evon.toml", 65536)
+    return lock.lock_extract_quoted_after(src, "name = ")
+}
+
+pub action toml_get_kind() -> String {
+    when access("evon.toml", 0) != 0 { return "" }
+    let src = fs.read("evon.toml", 65536)
+    return lock.lock_extract_quoted_after(src, "kind = ")
+}
+
 pub action toml_get_entry() -> String {
     when access("evon.toml", 0) != 0 { return "main.evon" }
-    let src = fs_native.read_file("evon.toml", 65536)
+    let src = fs.read("evon.toml", 65536)
     let entry = lock.lock_extract_quoted_after(src, "entry = ")
     when entry != "" { return entry }
     return "main.evon"
@@ -213,7 +349,7 @@ pub action toml_get_entry() -> String {
 
 pub action toml_get_output() -> String {
     when access("evon.toml", 0) != 0 { return "app_evon" }
-    let src = fs_native.read_file("evon.toml", 65536)
+    let src = fs.read("evon.toml", 65536)
     let out_name = lock.lock_extract_quoted_after(src, "output = ")
     when out_name != "" { return out_name }
     let pkg_name = lock.lock_extract_quoted_after(src, "name = ")
@@ -223,8 +359,62 @@ pub action toml_get_output() -> String {
 
 pub action toml_get_ldflags() -> String {
     when access("evon.toml", 0) != 0 { return "" }
-    let src = fs_native.read_file("evon.toml", 65536)
+    let src = fs.read("evon.toml", 65536)
     return lock.lock_extract_quoted_after(src, "ldflags = ")
+}
+
+pub action verify_dependencies() -> I32 {
+    when access("evon.toml", 0) != 0 { return 0 }
+    let src = fs.read("evon.toml", 65536)
+    let home = getenv("HOME")
+
+    mut in_deps = false
+    mut missing = 0
+    mut line = ""
+
+    for ch in src {
+        when {
+            ch == "\n" || ch == "\r" -> {
+                let t = str_trim_ws(line)
+                when t.len() > 0 {
+                    when {
+                        t[0] == "[" -> {
+                            in_deps = t == "[dependencies]"
+                        }
+                        in_deps && t[0] != "#" -> {
+                            let dep = extract_dep_key(t)
+                            when dep != "" {
+                                let pkg_dir = home + "/.evon/lib/pkg/" + dep
+                                let pkg_file = home + "/.evon/lib/pkg/" + dep + ".evon"
+                                when access(pkg_dir, 0) != 0 && access(pkg_file, 0) != 0 {
+                                    print(cli.red("error:") + " missing dependency '" + dep + "' from evon.toml")
+                                    missing = missing + 1
+                                }
+                            }
+                        }
+                    }
+                }
+                line = ""
+            }
+            _ -> { line = line + ch }
+        }
+    }
+
+    let last_t = str_trim_ws(line)
+    when last_t.len() > 0 && in_deps && last_t[0] != "[" && last_t[0] != "#" {
+        let dep = extract_dep_key(last_t)
+        when dep != "" {
+            let pkg_dir = home + "/.evon/lib/pkg/" + dep
+            let pkg_file = home + "/.evon/lib/pkg/" + dep + ".evon"
+            when access(pkg_dir, 0) != 0 && access(pkg_file, 0) != 0 {
+                print(cli.red("error:") + " missing dependency '" + dep + "' from evon.toml")
+                missing = missing + 1
+            }
+        }
+    }
+
+    when missing > 0 { return 1 }
+    return 0
 }
 
 pub action evon_context(only_std: Bool) -> I32 {
@@ -234,16 +424,16 @@ pub action evon_context(only_std: Bool) -> I32 {
         llms_path = "std/llms.txt"
     }
     when access(llms_path, 0) != 0 {
-        print("[ERROR] No se encontro std/llms.txt. Ejecuta 'make build' en evon_self.")
+        print(cli.red("error:") + " std/llms.txt not found")
         return 1
     }
 
-    let std_doc = fs_native.read_file(llms_path, 524288)
+    let std_doc = fs.read(llms_path, 524288)
     print(std_doc)
 
     when !only_std && access(".evon/nodes.lock", 0) == 0 {
         print("\n## 3. PROJECT STRUCTURAL GRAPH (.evon/nodes.lock)")
-        let lock_doc = fs_native.read_file(".evon/nodes.lock", 524288)
+        let lock_doc = fs.read(".evon/nodes.lock", 524288)
         print(lock_doc)
     }
     return 0
@@ -251,27 +441,30 @@ pub action evon_context(only_std: Bool) -> I32 {
 
 pub action install_pkg(target: String) -> I32 {
     when target != "" {
-        print("[INSTALL] La instalacion remota de '" + target + "' se habilitara con el registro oficial (evon publish).")
-        print("  -> Para instalar una libreria local, ejecuta 'evon install' dentro de su carpeta.")
+        print(cli.yellow("warn:") + " remote install for '" + target + "' is not available yet")
         return 0
     }
     when access("evon.toml", 0) != 0 {
-        print("[ERROR] No se encontro evon.toml en este directorio.")
+        print(cli.red("error:") + " evon.toml not found")
         return 1
     }
-    let src = fs_native.read_file("evon.toml", 65536)
+    let src = fs.read("evon.toml", 65536)
     let pkg_name = lock.lock_extract_quoted_after(src, "name = ")
     when pkg_name == "" {
-        print("[ERROR] Falta 'name = \"...\"' en evon.toml.")
+        print(cli.red("error:") + " missing 'name' in evon.toml")
         return 1
     }
     let home = getenv("HOME")
     let dest = home + "/.evon/lib/pkg/" + pkg_name
-    system("mkdir -p " + dest)
+    system("rm -rf " + dest + " && mkdir -p " + dest)
     system("cp -f evon.toml " + dest + "/")
+    system("cp -f README.md " + dest + "/ 2>/dev/null || true")
+    system("cp -rf src " + dest + "/ 2>/dev/null || true")
+    system("cp -rf csrc " + dest + "/ 2>/dev/null || true")
+    system("cp -rf native " + dest + "/ 2>/dev/null || true")
+    system("cp -rf assets " + dest + "/ 2>/dev/null || true")
     system("cp -f *.evon " + dest + "/ 2>/dev/null || true")
-    print("[OK] Libreria '" + pkg_name + "' instalada localmente en " + dest)
-    print("  -> Ahora podes importarla desde cualquier proyecto con: use " + pkg_name)
+    print("  " + cli.green("Installed") + " " + pkg_name + " " + cli.dim("(" + dest + ")"))
     return 0
 }
 
@@ -282,7 +475,7 @@ pub action std_lock() -> I32 {
     let tmp_list = "/tmp/evon_std_list.txt"
 
     system("cd " + std_dir + " && find . -type f -name '*.evon' | sed 's|^\\./||' | sort > " + tmp_list)
-    let raw_list = fs_native.read_file(tmp_list, 65536)
+    let raw_list = fs.read(tmp_list, 65536)
     system("rm -f " + tmp_list)
 
     mut out = "// std.lock — Manifiesto de integridad oficial (generado por evon_self)\n"
@@ -294,7 +487,7 @@ pub action std_lock() -> I32 {
             ch == "\n" || ch == "\r" -> {
                 when line.len() > 0 {
                     let full_p = std_dir + "/" + line
-                    let src = fs_native.read_file(full_p, 524288)
+                    let src = fs.read(full_p, 524288)
                     let h = lock.lock_hash(src)
                     out = out + "|" + line + ":" + h + "|\n"
                     count = count + 1
@@ -306,15 +499,15 @@ pub action std_lock() -> I32 {
     }
     when line.len() > 0 {
         let full_p = std_dir + "/" + line
-        let src = fs_native.read_file(full_p, 524288)
+        let src = fs.read(full_p, 524288)
         let h = lock.lock_hash(src)
         out = out + "|" + line + ":" + h + "|\n"
         count = count + 1
     }
 
     system("chmod u+w " + lock_path + " 2>/dev/null || true")
-    fs_native.write_file(lock_path, out)
-    print("[STD] Manifiesto generado: " + lock_path + " (" + count + " modulos)")
+    fs.write(lock_path, out)
+    print("     " + cli.green("Locked") + " " + count + " std modules " + cli.dim("(" + lock_path + ")"))
     return 0
 }
 
@@ -325,8 +518,7 @@ pub action std_restore() -> I32 {
     let lock_path = home + "/.evon/lib/std.lock"
 
     when access(backup_dir, 0) != 0 {
-        print("[ERROR] No se encontro respaldo oficial en " + backup_dir)
-        print("  -> Ejecuta 'make install-std' dentro del repositorio evon_self.")
+        print(cli.red("error:") + " backup not found at " + backup_dir)
         return 1
     }
 
@@ -334,7 +526,7 @@ pub action std_restore() -> I32 {
     system("rm -rf " + std_dir + " && mkdir -p " + std_dir + " && cp -r " + backup_dir + "/* " + std_dir + "/")
     std_lock()
     system("chmod -R a-w " + std_dir + " " + lock_path)
-    print("[OK] Libreria estandar restaurada y protegida en solo lectura.")
+    print("   " + cli.green("Restored") + " standard library")
     return 0
 }
 
@@ -344,27 +536,25 @@ pub action evon_upgrade(current_ver: String) -> I32 {
     let base_url = "https://github.com/ozzhugoramirez/Evon/releases/latest/download"
     let tmp_ver = "/tmp/evon_latest.txt"
 
-    print("[UPGRADE] Consultando ultima version oficial de Evon...")
     let rc_fetch = system("curl -fsSL '" + base_url + "/latest.txt' -o " + tmp_ver + " 2>/dev/null")
     when rc_fetch != 0 || access(tmp_ver, 0) != 0 {
-        print("[ERROR] No se pudo conectar al servidor de actualizaciones.")
-        print("  -> Verifica tu conexion o publica un release en github.com/ozzhugoramirez/Evon.")
+        print(cli.red("error:") + " could not reach update server")
         return 1
     }
 
-    let remote_ver = str_trim_nl(fs_native.read_file(tmp_ver, 64))
+    let remote_ver = str_trim_nl(fs.read(tmp_ver, 64))
     system("rm -f " + tmp_ver)
 
     when remote_ver == "" || remote_ver == current_ver {
-        print("[OK] Ya tenes la ultima version instalada (" + current_ver + ").")
+        print(cli.green("up to date") + " (" + current_ver + ")")
         return 0
     }
 
-    print("[UPGRADE] Nueva version encontrada: " + remote_ver + " (actual: " + current_ver + ")")
+    print("  " + cli.cyan("Upgrading") + " " + current_ver + " -> " + remote_ver)
     let rc_inst = system("curl -fsSL '" + base_url + "/install.sh' | sh")
     when rc_inst == 0 {
-        fs_native.write_file(evon_dir + "/VERSION", remote_ver + "\n")
-        print("[OK] Evon actualizado a la version " + remote_ver)
+        fs.write(evon_dir + "/VERSION", remote_ver + "\n")
+        print("   " + cli.green("Upgraded") + " evon " + remote_ver)
     }
     return rc_inst
 }
@@ -374,21 +564,20 @@ action verify_std_integrity(rel_path, src: String) {
     let lock_path = home + "/.evon/lib/std.lock"
     when access(lock_path, 0) != 0 { return }
 
-    let lock_data = fs_native.read_file(lock_path, 65536)
+    let lock_data = fs.read(lock_path, 65536)
     let actual_hash = lock.lock_hash(src)
     let expected_entry = "|" + rel_path + ":" + actual_hash + "|"
 
     when !str_contains(lock_data, expected_entry) {
-        print("[IMMUNE SYSTEM / SECURITY] Integridad comprometida en libreria estandar: " + rel_path)
-        print("  -> El archivo fue modificado o no pertenece a la distribucion oficial.")
-        print("  -> Ejecuta 'evon std restore' para restaurar la libreria oficial.")
+        print(cli.red("security error:") + " std integrity mismatch in " + rel_path)
+        print("  -> run 'evon std restore'")
         exit(1)
     }
 }
 
 action sandbox_deny(pkg_name, cap: String) {
-    print("[SANDBOX VIOLATION] La libreria '" + pkg_name + "' intenta usar '" + cap + "' sin permiso.")
-    print("  -> Autorizalo explicitamente en el import: use " + pkg_name + " allow [" + cap + "]")
+    print(cli.red("sandbox error:") + " '" + pkg_name + "' requires '" + cap + "'")
+    print("  -> use " + pkg_name + " allow [" + cap + "]")
     exit(1)
 }
 
@@ -404,7 +593,7 @@ action verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
         }
         when id != "43" && v == "use" && i + 1 < n {
             let dep = token.tok_val(toks[i + 1])
-            when dep == "fs" || dep == "fs_native" {
+            when dep == "fs" {
                 when !str_contains(allowed_caps, "|fs|") { sandbox_deny(pkg_name, "fs") }
             }
             when dep == "net" {
@@ -424,17 +613,32 @@ action verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
 
 action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> String {
     when access(file_path, 0) != 0 { return "" }
-    let src = fs_native.read_file(file_path, 524288)
+    let src = fs.read(file_path, 524288)
     when src.len() == 0 { return "" }
 
     when std_rel != "" {
         verify_std_integrity(std_rel, src)
+        let home_s = getenv("HOME")
+        mut mod_stem = ""
+        let rlen = std_rel.len()
+        when rlen > 5 {
+            let cut = rlen - 5
+            for si in 0..cut {
+                mod_stem = mod_stem + std_rel[si]
+            }
+        }
+        when mod_stem != "" {
+            add_auto_native(home_s + "/.evon/lib/std/csrc/" + mod_stem + ".cpp")
+            add_auto_native(home_s + "/.evon/lib/std/csrc/" + mod_stem + ".c")
+        }
     }
 
     let toks = lexer.lex_tokenize(src)
     when pkg_name != "" {
         verify_pkg_sandbox(pkg_name, pkg_allow, toks)
         lock.lock_index_pkg(pkg_name, src, pkg_allow)
+        let pkg_root = getenv("HOME") + "/.evon/lib/pkg/" + pkg_name
+        collect_toml_native_sources(pkg_root + "/evon.toml", pkg_root)
     }
     when !str_contains(file_path, "/.evon/lib/") {
         lock.lock_index_source(file_path, src, toks)
@@ -457,6 +661,10 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
                                 token.tok_val(toks[k]) == "." && token.tok_id_str(toks[k + 1]) == "44" -> {
                                     mod_path = mod_path + "/" + token.tok_val(toks[k + 1])
                                     k = k + 2
+                                }
+                                token.tok_val(toks[k]) == "." && token.tok_val(toks[k + 1]) == "*" -> {
+                                    k = k + 2
+                                    break
                                 }
                                 _ -> { break }
                             }
@@ -489,6 +697,22 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
                         mut dep_pkg_allow = ""
 
                         when access(dep_file, 0) != 0 {
+                            when access("src/" + mod_path + ".evon", 0) == 0 {
+                                dep_file = "src/" + mod_path + ".evon"
+                            }
+                        }
+
+                        when access(dep_file, 0) != 0 {
+                            let cur_pkg = toml_get_name()
+                            when cur_pkg != "" && cur_pkg == mod_path {
+                                let cur_entry = toml_get_entry()
+                                when access(cur_entry, 0) == 0 {
+                                    dep_file = cur_entry
+                                }
+                            }
+                        }
+
+                        when access(dep_file, 0) != 0 {
                             let std_cand = home + "/.evon/lib/std/" + mod_path + ".evon"
                             when {
                                 access(std_cand, 0) == 0 -> {
@@ -496,9 +720,15 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
                                     dep_std_rel = mod_path + ".evon"
                                 }
                                 _ -> {
+                                    let pkg_src_mod = home + "/.evon/lib/pkg/" + mod_path + "/src/mod.evon"
                                     let pkg_mod = home + "/.evon/lib/pkg/" + mod_path + "/mod.evon"
                                     let pkg_single = home + "/.evon/lib/pkg/" + mod_path + ".evon"
                                     when {
+                                        access(pkg_src_mod, 0) == 0 -> {
+                                            dep_file = pkg_src_mod
+                                            dep_pkg_name = mod_path
+                                            dep_pkg_allow = dep_allow
+                                        }
                                         access(pkg_mod, 0) == 0 -> {
                                             dep_file = pkg_mod
                                             dep_pkg_name = mod_path
@@ -529,14 +759,19 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
 }
 
 action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 {
+    when verify_dependencies() != 0 { return 1 }
+
     lock.lock_begin(".evon/nodes.lock")
 
-    print("[evon_self] Leyendo: " + entrada)
+    print("  " + cli.cyan("Compiling") + " " + entrada)
+    BuildGraph.auto_native = ""
+    BuildGraph.auto_ldflags = ""
+    collect_toml_native_sources("evon.toml", "")
     BuildGraph.visited = "|" + entrada + "|"
     let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
-        print("[ERROR] Archivo no encontrado o vacio: " + entrada)
+        print(cli.red("error:") + " file not found or empty: " + entrada)
         return 1
     }
 
@@ -544,28 +779,41 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
 
     let raw_tokens = lexer.lex_tokenize(full_src)
     let tokens = apply_renames_and_warn(raw_tokens, lock.lock_get_renames())
-    print("[evon_self] Tokens generados: " + tokens.len())
 
-    let ir_code = parser.parse_compile_tokens(tokens)
-    fs_native.write_file(ir_path, ir_code)
-    when keep_ir {
-        print("[evon_self] LLVM IR guardado en: " + ir_path)
-    }
+    parser.set_nostd(BuildGraph.no_std)
+    parser.set_target(BuildGraph.target_triple)
+    parser.parse_compile_tokens_to_file(tokens, ir_path)
 
     let extra_link = prepare_native_inputs()
-    let ldflags = toml_get_ldflags()
+    let ldflags = BuildGraph.auto_ldflags
     mut linker = "clang"
     when BuildGraph.use_cxx_linker { linker = "clang++" }
-    mut link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
-    when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
+
+    mut link_cmd = ""
+    when {
+        BuildGraph.no_std -> {
+            link_cmd = "clang -O2 -ffreestanding -nostdlib -Wno-override-module -c " + ir_path + " -o " + bin_path
+            when BuildGraph.target_triple != "" {
+                link_cmd = "clang --target=" + BuildGraph.target_triple + " -O2 -ffreestanding -nostdlib -Wno-override-module -c " + ir_path + " -o " + bin_path
+            }
+        }
+        _ -> {
+            link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
+            when BuildGraph.target_triple != "" {
+                link_cmd = linker + " --target=" + BuildGraph.target_triple + " -O3 -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
+            }
+            when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
+        }
+    }
+
     let rc = system(link_cmd)
     when !keep_ir {
         system("rm -f " + ir_path)
     }
 
     when {
-        rc == 0 -> { print("[evon_self] Binario nativo creado: " + bin_path) }
-        _ -> { print("[evon_self] Error al enlazar con " + linker) }
+        rc == 0 -> { print("   " + cli.green("Finished") + " " + bin_path) }
+        _ -> { print(cli.red("error:") + " linker failed (" + linker + ")") }
     }
     return rc
 }
@@ -588,17 +836,22 @@ pub action build_project(custom_entry: String) -> I32 {
 }
 
 pub action run_cached(entrada: String) -> I32 {
+    when verify_dependencies() != 0 { return 1 }
+
     lock.lock_begin(".evon/nodes.lock")
 
+    BuildGraph.auto_native = ""
+    BuildGraph.auto_ldflags = ""
+    collect_toml_native_sources("evon.toml", "")
     BuildGraph.visited = "|" + entrada + "|"
     let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
-        print("[ERROR] Archivo no encontrado o vacio: " + entrada)
+        print(cli.red("error:") + " file not found or empty: " + entrada)
         return 1
     }
 
-    let ldflags = toml_get_ldflags()
+    let ldflags = BuildGraph.auto_ldflags
     let extra_sig = hash_extra_inputs()
     let src_hash = lock.lock_hash(entrada + "|" + ldflags + "|" + extra_sig + "|" + full_src)
     let cache_bin = ".evon/cache/run.bin"
@@ -606,7 +859,7 @@ pub action run_cached(entrada: String) -> I32 {
     let cache_ir = ".evon/cache/run.ll"
 
     when access(cache_bin, 0) == 0 && access(cache_hash, 0) == 0 {
-        let saved_hash = fs_native.read_file(cache_hash, 128)
+        let saved_hash = fs.read(cache_hash, 128)
         when saved_hash == src_hash {
             return system("./" + cache_bin)
         }
@@ -616,10 +869,11 @@ pub action run_cached(entrada: String) -> I32 {
 
     let raw_tokens = lexer.lex_tokenize(full_src)
     let tokens = apply_renames_and_warn(raw_tokens, lock.lock_get_renames())
-    let ir_code = parser.parse_compile_tokens(tokens)
 
     system("mkdir -p .evon/cache")
-    fs_native.write_file(cache_ir, ir_code)
+    parser.set_nostd(false)
+    parser.set_target("")
+    parser.parse_compile_tokens_to_file(tokens, cache_ir)
 
     let extra_link = prepare_native_inputs()
     mut linker = "clang"
@@ -631,26 +885,26 @@ pub action run_cached(entrada: String) -> I32 {
 
     when {
         rc == 0 -> {
-            fs_native.write_file(cache_hash, src_hash)
+            fs.write(cache_hash, src_hash)
             return system("./" + cache_bin)
         }
         _ -> {
-            print("[evon_self] Error al enlazar con " + linker)
+            print(cli.red("error:") + " linker failed (" + linker + ")")
         }
     }
     return rc
 }
 
-pub action run_tests(target_dir: String) -> I32 {
+pub action run_tests(target_dir: String, verbose: Bool) -> I32 {
     mut dir = target_dir
     when dir == "" { dir = "tests" }
 
     when access(dir, 0) != 0 {
-        print("[ERROR] No se encontro la carpeta de pruebas: " + dir)
+        print(cli.red("error:") + " test directory not found: " + dir)
         return 1
     }
 
-    print("=== EVON TEST SUITE (" + dir + ") ===")
+    print(cli.bold("Running tests") + " " + cli.dim("(" + dir + ")"))
     let tmp_pass = "/tmp/evon_test_pass.txt"
     let tmp_fail = "/tmp/evon_test_fail.txt"
     let tmp_bin = "/tmp/evon_t_bin"
@@ -658,28 +912,34 @@ pub action run_tests(target_dir: String) -> I32 {
     system("ls -1 " + dir + "/pass_*.evon 2>/dev/null | sort > " + tmp_pass)
     system("ls -1 " + dir + "/fail_*.evon 2>/dev/null | sort > " + tmp_fail)
 
-    let pass_list = fs_native.read_file(tmp_pass, 65536)
-    let fail_list = fs_native.read_file(tmp_fail, 65536)
+    let pass_list = fs.read(tmp_pass, 65536)
+    let fail_list = fs.read(tmp_fail, 65536)
     system("rm -f " + tmp_pass + " " + tmp_fail)
 
     mut passed = 0
     mut failed = 0
 
-    // 1. Pruebas positivas (deben compilar y salir con codigo 0)
     mut line = ""
     for ch in pass_list {
         when {
             ch == "\n" || ch == "\r" -> {
                 when line.len() > 0 {
                     system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
-                    let rc = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1 && " + tmp_bin + " >/dev/null 2>&1")
+                    let rc_build = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1")
+                    mut rc = rc_build
+                    when rc_build == 0 {
+                        when {
+                            verbose -> { rc = system(tmp_bin) }
+                            _ -> { rc = system(tmp_bin + " >/dev/null 2>&1") }
+                        }
+                    }
                     when {
                         rc == 0 -> {
-                            print("  [PASS] " + line)
+                            print("  " + cli.green("PASS") + " " + line)
                             passed = passed + 1
                         }
                         _ -> {
-                            print("  [FAIL] " + line + " (se esperaba exito)")
+                            print("  " + cli.red("FAIL") + " " + line)
                             failed = failed + 1
                         }
                     }
@@ -690,7 +950,6 @@ pub action run_tests(target_dir: String) -> I32 {
         }
     }
 
-    // 2. Pruebas negativas (deben fallar al compilar)
     line = ""
     for ch in fail_list {
         when {
@@ -700,11 +959,11 @@ pub action run_tests(target_dir: String) -> I32 {
                     let rc = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1")
                     when {
                         rc != 0 -> {
-                            print("  [PASS] " + line + " (rechazado correctamente)")
+                            print("  " + cli.green("PASS") + " " + line + " " + cli.dim("(rejected)"))
                             passed = passed + 1
                         }
                         _ -> {
-                            print("  [FAIL] " + line + " (se esperaba error de compilacion)")
+                            print("  " + cli.red("FAIL") + " " + line + " " + cli.dim("(expected error)"))
                             failed = failed + 1
                         }
                     }
@@ -716,7 +975,7 @@ pub action run_tests(target_dir: String) -> I32 {
     }
 
     system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
-    print("=== RESUMEN: " + passed + " pasaron | " + failed + " fallaron ===")
+    print(cli.bold("Result:") + " " + cli.green("" + passed + " passed") + ", " + cli.red("" + failed + " failed"))
     when failed > 0 { return 1 }
     return 0
 }

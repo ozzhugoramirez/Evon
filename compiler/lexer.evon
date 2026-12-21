@@ -56,10 +56,20 @@ pub func lex_tokenize(src: String) -> List {
         when in_string {
             when ch == "\\" && i + 1 < n {
                 let esc = src[i + 1]
+                when esc == "x" && i + 3 < n {
+                    let h1 = src[i + 2]
+                    let h2 = src[i + 3]
+                    when h1 == "1" && (h2 == "b" || h2 == "B") {
+                        buf = buf + "__EVON_" + "ESC__"
+                        i = i + 4
+                        continue
+                    }
+                }
                 when {
                     esc == "n" -> { buf = buf + "\n" }
                     esc == "r" -> { buf = buf + "\r" }
                     esc == "t" -> { buf = buf + "\t" }
+                    esc == "e" -> { buf = buf + "__EVON_" + "ESC__" }
                     esc == "\"" -> { buf = buf + "\"" }
                     esc == "\\" -> { buf = buf + "\\" }
                     _ -> { buf = buf + esc }

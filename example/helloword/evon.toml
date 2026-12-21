@@ -6,3 +6,7 @@ output = "helloword"
 
 [native]
 ldflags = "-L/Users/hugoramirez/.evon/lib/pkg/desktop_ui/native -levonwin -framework Cocoa -lc++"
+
+
+[dependencies]
+fantasma = "0.1.0"

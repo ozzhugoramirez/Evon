@@ -2,17 +2,26 @@
 project "evon_project"
 
 file "main.evon" {
-    hash: "evon:0767abb3303d3ba6"
+    hash: "evon:048c202f24e13fdf"
 }
 
-node "evon-evon:1c1c0f8b2d62b344" {
-    kind: 0x0204
-    code: "func"
-    sym: "Nombre"
-    alias_from: "nombre"
+pkg "vault" {
+    hash: "evon:0afe6a602ee54b84"
+    allow: "fs"
+}
+
+pkg "crypto" {
+    hash: "evon:1c83e23d24e2daa4"
+    allow: "none"
+}
+
+node "evon-evon:1a76684436d6874d" {
+    kind: 0x0306
+    code: "var"
+    sym: "g"
     file: "main.evon"
-    pub: true
-    hash: "evon:0e9e96e202247dc7"
-    body_hash: "evon:1f82e65d0fb410a7"
+    pub: false
+    hash: "evon:230047ee1668e2ba"
+    body_hash: "evon:0e3074c62d3a7154"
 }
 

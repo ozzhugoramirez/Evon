@@ -1,0 +1,160 @@
+module os
+
+extern func getenv(name: String) -> String
+extern func getcwd(buf: String, size: I64) -> Ptr
+extern func gethostname(buf: String, len: I64) -> I32
+extern func getpid() -> I32
+extern func sysconf(name: I64) -> I64
+extern func popen(cmd, mode: String) -> Ptr
+extern func fgets(buf: String, size: I64, fp: Ptr) -> Ptr
+extern func pclose(fp: Ptr) -> I32
+extern func system(cmd: String) -> I32
+extern func malloc(size: I64) -> String
+
+func trim_nl(s: String) -> String {
+    mut out = ""
+    for ch in s {
+        when ch != "\n" && ch != "\r" {
+            out = out + ch
+        }
+    }
+    return out
+}
+
+func parse_i64(s: String) -> I64 {
+    mut acc = 0
+    for ch in s {
+        when ch == "0" { acc = (acc * 10) + 0 }
+        when ch == "1" { acc = (acc * 10) + 1 }
+        when ch == "2" { acc = (acc * 10) + 2 }
+        when ch == "3" { acc = (acc * 10) + 3 }
+        when ch == "4" { acc = (acc * 10) + 4 }
+        when ch == "5" { acc = (acc * 10) + 5 }
+        when ch == "6" { acc = (acc * 10) + 6 }
+        when ch == "7" { acc = (acc * 10) + 7 }
+        when ch == "8" { acc = (acc * 10) + 8 }
+        when ch == "9" { acc = (acc * 10) + 9 }
+    }
+    return acc
+}
+
+// =========================================================
+// UTILIDADES RAPIDAS (LIBC POSIX)
+// =========================================================
+
+pub func exec(cmd: String) -> I64 {
+    return system(cmd)
+}
+
+pub func exec_out(cmd: String) -> String {
+    let fp = popen(cmd, "r")
+    when fp == null { return "" }
+    let buf = malloc(4096)
+    mut out = ""
+    for {
+        let r = fgets(buf, 4096, fp)
+        when r == null { break }
+        out = out + buf
+    }
+    pclose(fp)
+    return out
+}
+
+// =========================================================
+// ENTORNO Y RUTAS DEL PROCESO
+// =========================================================
+
+pub func env(key, fallback: String) -> String {
+    let v = getenv(key)
+    when v == null { return fallback }
+    return v
+}
+
+pub func cwd() -> String {
+    let buf = malloc(4096)
+    when getcwd(buf, 4096) != null {
+        return buf
+    }
+    return ""
+}
+
+pub func home() -> String {
+    return env("HOME", "")
+}
+
+pub func pid() -> I64 {
+    return getpid()
+}
+
+// =========================================================
+// IDENTIFICACION DEL SISTEMA
+// =========================================================
+
+pub func name() -> String {
+    let s = trim_nl(exec_out("uname -s"))
+    when s == "Darwin" { return "macos" }
+    when s == "Linux" { return "linux" }
+    return s
+}
+
+pub func arch() -> String {
+    let m = trim_nl(exec_out("uname -m"))
+    when m == "aarch64" { return "arm64" }
+    return m
+}
+
+pub func hostname() -> String {
+    let buf = malloc(256)
+    when gethostname(buf, 256) == 0 {
+        return buf
+    }
+    return "unknown"
+}
+
+pub func user() -> String {
+    return env("USER", "")
+}
+
+// =========================================================
+// HARDWARE Y RECURSOS
+// =========================================================
+
+pub func cpus() -> I64 {
+    when name() == "macos" {
+        let n = sysconf(58)
+        when n > 0 { return n }
+        return 1
+    }
+    let n = sysconf(84)
+    when n > 0 { return n }
+    return 1
+}
+
+pub func mem_total_mb() -> I64 {
+    when name() == "macos" {
+        let raw = trim_nl(exec_out("sysctl -n hw.memsize"))
+        return parse_i64(raw) / 1048576
+    }
+    let raw = trim_nl(exec_out("awk '/MemTotal/ {print $2}' /proc/meminfo"))
+    return parse_i64(raw) / 1024
+}
+
+pub func mem_free_mb() -> I64 {
+    when name() == "macos" {
+        let raw = trim_nl(exec_out("vm_stat | awk '/Pages free|Pages inactive/ {gsub(/\\./,\"\",$3); sum+=$3} END {print sum}'"))
+        return (parse_i64(raw) * 16384) / 1048576
+    }
+    let raw = trim_nl(exec_out("awk '/MemAvailable/ {print $2}' /proc/meminfo"))
+    return parse_i64(raw) / 1024
+}
+
+pub func uptime_sec() -> I64 {
+    when name() == "macos" {
+        let boot = parse_i64(trim_nl(exec_out("sysctl -n kern.boottime | awk -F'sec = |,' '{print $2}'")))
+        let now = parse_i64(trim_nl(exec_out("date +%s")))
+        when now > boot { return now - boot }
+        return 0
+    }
+    let raw = trim_nl(exec_out("awk '{print int($1)}' /proc/uptime"))
+    return parse_i64(raw)
+}

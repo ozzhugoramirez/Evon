@@ -1,0 +1,89 @@
+module time
+
+extern func time(t: I64) -> I64
+extern func clock() -> I64
+extern func sleep(sec: U32) -> U32
+extern func usleep(usec: U32) -> I32
+
+// =========================================================
+// HELPERS INTERNOS
+// =========================================================
+
+func pad2(n: I64) -> String {
+    when n < 10 { return "0" + n }
+    return "" + n
+}
+
+func pad4(n: I64) -> String {
+    when n < 10 { return "000" + n }
+    when n < 100 { return "00" + n }
+    when n < 1000 { return "0" + n }
+    return "" + n
+}
+
+// =========================================================
+// RELOJ Y PAUSAS
+// =========================================================
+
+// Timestamp Unix actual en segundos
+pub func now() -> I64 => time(0)
+
+// Tiempo de CPU consumido por el proceso en milisegundos (util para benchmarks)
+pub func cpu_ms() -> I64 => clock() / 1000
+
+// Pausa en segundos
+pub func wait_sec(sec: I64) {
+    when sec <= 0 { return }
+    let s: U32 = sec
+    sleep(s)
+}
+
+// Pausa en milisegundos
+pub func sleep_ms(ms: I64) {
+    when ms <= 0 { return }
+    mut rem = ms
+    for rem > 0 {
+        mut chunk = rem
+        when chunk > 500 { chunk = 500 }
+        let usec: U32 = chunk * 1000
+        usleep(usec)
+        rem = rem - chunk
+    }
+}
+
+// =========================================================
+// FORMATEO DE FECHA Y HORA (SIN DEPENDENCIAS DE STRUCTS C)
+// =========================================================
+
+pub func date_utc(ts: I64) -> String {
+    when ts < 0 { return "1970-01-01" }
+    let days = ts / 86400
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - (era * 146097)
+    let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
+    mut y = yoe + (era * 400)
+    let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100))
+    let mp = ((5 * doy) + 2) / 153
+    let d = doy - (((153 * mp) + 2) / 5) + 1
+    mut m = mp - 9
+    when mp < 10 { m = mp + 3 }
+    when m <= 2 { y = y + 1 }
+    return pad4(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+pub func clock_utc(ts: I64) -> String {
+    when ts < 0 { return "00:00:00" }
+    let rem = ts % 86400
+    let h = rem / 3600
+    let m = (rem % 3600) / 60
+    let s = rem % 60
+    return pad2(h) + ":" + pad2(m) + ":" + pad2(s)
+}
+
+pub func format_utc(ts: I64) -> String =>
+    date_utc(ts) + " " + clock_utc(ts)
+
+// Formatea aplicando offset horario (ej: -3 para Buenos Aires)
+pub func format_tz(ts: I64, offset_hours: I64) -> String =>
+    format_utc(ts + (offset_hours * 3600))

@@ -1,5 +1,6 @@
 use Studio
-use fs_native
+use fs
+use cli
 use cli.build
 use memory.lock
 
@@ -15,29 +16,24 @@ func is_evon_file(s: String) -> Bool {
 }
 
 start {
-    let evon_version = "0.8.0"
+    let evon_version = "1.0.0"
     let n_args = argc()
     let cmd = argv(1)
 
     when {
         n_args < 2 -> {
-            print("=== EVON SELF-HOSTING COMPILER (evon) ===")
-            print("Uso:")
-            print("  evon new <proyecto>")
-            print("  evon new --lib <libreria>")
-            print("  evon install [paquete]         (sin args: instala libreria local en ~/.evon/lib/pkg/)")
-            print("  evon run [archivo.evon] [extra.cpp|.c|.o]")
-            print("  evon build [archivo.evon] [extra.cpp|.c|.o] [-o <binario>]")
-            print("  evon test [carpeta]            (por defecto: tests/)")
-            print("  evon context [--std]           (exporta contexto para LLMs: std/llms.txt + nodes.lock)")
-            print("  evon std <lock|restore>")
-            print("  evon status")
-            print("  evon fix")
-            print("  evon upgrade")
-            print("  evon --version")
+            print(cli.bold("evon") + " " + cli.dim(evon_version))
+            print("")
+            print("Usage:")
+            print("  evon new <project> | --lib <lib>")
+            print("  evon run [file.evon] [extra.cpp|.c|.o]")
+            print("  evon build [file.evon] [--no-std] [--target <triple>] [-o <out>]")
+            print("  evon test [dir] [-v]")
+            print("  evon install [pkg]")
+            print("  evon status | fix | context [--std] | std <lock|restore> | upgrade")
         }
         cmd == "--version" || cmd == "-v" -> {
-            print("evon " + evon_version + " (Self-Hosted LLVM Native Compiler)")
+            print("evon " + evon_version)
         }
         cmd == "upgrade" -> {
             build.evon_upgrade(evon_version)
@@ -52,8 +48,16 @@ start {
             build.install_pkg(pkg_arg)
         }
         cmd == "test" -> {
-            let dir_arg = argv(2)
-            let rc = build.run_tests(dir_arg)
+            mut dir_arg = ""
+            mut verbose = false
+            for k in 2..n_args {
+                let arg = argv(k)
+                when {
+                    arg == "-v" || arg == "--verbose" -> { verbose = true }
+                    dir_arg == "" -> { dir_arg = arg }
+                }
+            }
+            let rc = build.run_tests(dir_arg, verbose)
             return rc
         }
         cmd == "std" -> {
@@ -61,7 +65,7 @@ start {
             when {
                 sub == "lock" -> { build.std_lock() }
                 sub == "restore" -> { build.std_restore() }
-                _ -> { print("Uso: evon std lock | evon std restore") }
+                _ -> { print("Usage: evon std lock | evon std restore") }
             }
         }
         cmd == "new" -> {
@@ -70,41 +74,55 @@ start {
             when {
                 arg2 == "--lib" && arg3 != "" -> {
                     let lib_name = arg3
-                    system("mkdir -p " + lib_name + "/.evon")
+                    system("mkdir -p " + lib_name + "/.evon " + lib_name + "/src " + lib_name + "/tests")
 
                     mut toml = "[package]\n"
                     toml = toml + "name = \"" + lib_name + "\"\n"
                     toml = toml + "version = \"0.1.0\"\n"
                     toml = toml + "kind = \"lib\"\n"
-                    toml = toml + "entry = \"mod.evon\"\n\n"
+                    toml = toml + "entry = \"src/mod.evon\"\n"
+                    toml = toml + "description = \"Libreria " + lib_name + " para Evon\"\n"
+                    toml = toml + "authors = [\"\"]\n"
+                    toml = toml + "license = \"MIT\"\n\n"
                     toml = toml + "[capabilities]\n"
-                    toml = toml + "requires = []\n"
-                    fs_native.write_file(lib_name + "/evon.toml", toml)
+                    toml = toml + "requires = []\n\n"
+                    toml = toml + "[dependencies]\n\n"
+                    toml = toml + "[native]\n"
+                    toml = toml + "sources = []\n"
+                    toml = toml + "cflags = []\n"
+                    toml = toml + "ldflags = \"\"\n\n"
+                    toml = toml + "[assets]\n"
+                    toml = toml + "include = []\n"
+                    fs.write(lib_name + "/evon.toml", toml)
 
                     mut mod_tpl = "module " + lib_name + "\n\n"
                     mod_tpl = mod_tpl + "pub func double(x: I64) -> I64 => x * 2\n"
-                    fs_native.write_file(lib_name + "/mod.evon", mod_tpl)
+                    fs.write(lib_name + "/src/mod.evon", mod_tpl)
 
                     mut test_tpl = "use Studio\n"
-                    test_tpl = test_tpl + "use mod\n\n"
+                    test_tpl = test_tpl + "use " + lib_name + "\n\n"
                     test_tpl = test_tpl + "start {\n"
-                    test_tpl = test_tpl + "    let r = mod.double(21)\n"
+                    test_tpl = test_tpl + "    let r = " + lib_name + ".double(21)\n"
                     test_tpl = test_tpl + "    print(\"[TEST " + lib_name + "] resultado: \" + r)\n"
+                    test_tpl = test_tpl + "    when r != 42 { return 1 }\n"
                     test_tpl = test_tpl + "    return 0\n"
                     test_tpl = test_tpl + "}\n"
-                    fs_native.write_file(lib_name + "/test.evon", test_tpl)
+                    fs.write(lib_name + "/tests/pass_01_basic.evon", test_tpl)
+
+                    mut gi = "*.ll\n*.s\n*.o\n*.out\n*.exe\n*.dylib\n*.so\n*.a\nbuild/\ndist/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\nThumbs.db\n"
+                    fs.write(lib_name + "/.gitignore", gi)
+
+                    mut readme = "# " + lib_name + "\n\nLibreria para Evon.\n\n```bash\nevon test\nevon install\n```\n"
+                    fs.write(lib_name + "/README.md", readme)
 
                     mut init_lock = "// nodes.lock — Indice estructural de libreria (generado por evon_self)\n"
                     init_lock = init_lock + "project \"" + lib_name + "\"\n"
-                    fs_native.write_file(lib_name + "/.evon/nodes.lock", init_lock)
+                    fs.write(lib_name + "/.evon/nodes.lock", init_lock)
 
-                    print("[OK] Libreria '" + lib_name + "' creada.")
-                    print("Ejecuta:")
-                    print("  cd " + lib_name + " && evon run test.evon")
-                    print("  cd " + lib_name + " && evon install")
+                    print("    " + cli.green("Created") + " library " + lib_name)
                 }
                 arg2 == "" || arg2 == "--lib" -> {
-                    print("[ERROR] Indica el nombre. Ej: evon new mi_app  o  evon new --lib mi_lib")
+                    print(cli.red("error:") + " missing name. Usage: evon new <name> | evon new --lib <name>")
                 }
                 _ -> {
                     let proj = arg2
@@ -116,7 +134,7 @@ start {
                     toml = toml + "entry = \"main.evon\"\n"
                     toml = toml + "output = \"" + proj + "\"\n\n"
                     toml = toml + "[dependencies]\n"
-                    fs_native.write_file(proj + "/evon.toml", toml)
+                    fs.write(proj + "/evon.toml", toml)
 
                     mut tpl = "use Studio\n\n"
                     tpl = tpl + "func calc(x: I64) -> I64 => (x * 3) + 1\n\n"
@@ -125,16 +143,16 @@ start {
                     tpl = tpl + "    print(\"[\" + val + \"] Si puedes imaginarlo, puedes programarlo.\")\n"
                     tpl = tpl + "    return 0\n"
                     tpl = tpl + "}\n"
-                    fs_native.write_file(proj + "/main.evon", tpl)
+                    fs.write(proj + "/main.evon", tpl)
+
+                    mut gi = "*.ll\n*.o\nbuild/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\n"
+                    fs.write(proj + "/.gitignore", gi)
 
                     mut init_lock = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
                     init_lock = init_lock + "project \"" + proj + "\"\n"
-                    fs_native.write_file(proj + "/.evon/nodes.lock", init_lock)
+                    fs.write(proj + "/.evon/nodes.lock", init_lock)
 
-                    print("[OK] Proyecto '" + proj + "' creado con evon.toml.")
-                    print("Ejecuta:")
-                    print("  cd " + proj + " && evon run")
-                    print("  cd " + proj + " && evon build")
+                    print("    " + cli.green("Created") + " project " + proj)
                 }
             }
         }
@@ -148,6 +166,8 @@ start {
             mut input_file = ""
             mut custom_out = ""
             mut extra_inputs = ""
+            mut no_std = false
+            mut target_triple = ""
             mut skip_next = false
 
             for k in 2..n_args {
@@ -161,6 +181,13 @@ start {
                         custom_out = argv(k + 1)
                         skip_next = true
                     }
+                    arg == "--no-std" -> {
+                        no_std = true
+                    }
+                    arg == "--target" && k + 1 < n_args -> {
+                        target_triple = argv(k + 1)
+                        skip_next = true
+                    }
                     is_evon_file(arg) && input_file == "" -> {
                         input_file = arg
                     }
@@ -171,21 +198,17 @@ start {
             }
 
             build.set_extra_inputs(extra_inputs)
-            print("=== EVON SELF-HOSTING COMPILER ===")
+            build.set_no_std(no_std)
+            build.set_target(target_triple)
             when {
                 input_file != "" && custom_out != "" -> {
                     let ir_file = custom_out + ".ll"
                     let rc = build.build_file(input_file, ir_file, custom_out)
-                    when rc == 0 {
-                        print("[OK] Compilacion exitosa: " + custom_out)
-                    }
+                    return rc
                 }
                 _ -> {
                     let rc = build.build_project(input_file)
-                    when rc == 0 {
-                        let out_name = build.toml_get_output()
-                        print("[OK] Compilacion exitosa: build/" + out_name)
-                    }
+                    return rc
                 }
             }
         }
@@ -205,15 +228,22 @@ start {
                 }
             }
 
+            when input_file == "" && build.toml_get_kind() == "lib" {
+                let rc = build.run_tests("", true)
+                return rc
+            }
+
             when input_file == "" {
                 input_file = build.toml_get_entry()
             }
             build.set_extra_inputs(extra_inputs)
-            build.run_cached(input_file)
+            let rc = build.run_cached(input_file)
+            return rc
         }
         _ -> {
-            print("[ERROR] Comando desconocido: " + cmd)
-            print("Usa: evon new | evon install | evon run | evon build | evon test | evon context | evon std | evon status | evon fix | evon upgrade")
+            print(cli.red("error:") + " unknown command '" + cmd + "'")
+            print("Run 'evon' for usage.")
+            return 1
         }
     }
 }

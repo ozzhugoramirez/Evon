@@ -110,10 +110,10 @@
 ### math (`use math`)
 - `math.pi() -> F64` | `math.e() -> F64` | `math.abs_f64(x: F64) -> F64` | `math.es_par(n: I64) -> Bool`
 
-### fs (`use fs`) & fs_native (`use fs_native`)
+### fs (`use fs`)
 - `fs.exists(path: String) -> Bool` | `fs.mkdir(path: String) -> I32` | `fs.delete(path: String) -> Bool`
 - `fs.read(path: String, max_bytes: I64) -> String` | `fs.write(path, content: String) -> Bool` | `fs.append(path, content: String) -> Bool`
-- `fs_native.read_file(path: String, max_bytes: I64) -> String` | `fs_native.write_file(path, content: String) -> I64`
+
 
 ### sys (`use sys`) & process (`use process`)
 - `sys.exec(cmd: String) -> I32` | `sys.env(name: String) -> String` | `sys.sleep(secs: I32)`

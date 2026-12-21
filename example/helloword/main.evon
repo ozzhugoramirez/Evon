@@ -1,12 +1,8 @@
 use Studio
-
-pub func Nombre(){
-    print("hellow") 
-}
+use vault allow [fs]
 
 start {
-
-    nombre()
-    
+    let g = vault.guardar_gcd("/tmp/evon_vault.txt", 48, 18)
+    print("Guardado gcd = {g}")
     return 0
 }

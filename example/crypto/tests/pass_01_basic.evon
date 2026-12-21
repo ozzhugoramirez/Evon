@@ -1,0 +1,48 @@
+use Studio
+use bytes
+use crypto
+
+start {
+    // 1. Teoria de numeros
+    let g = crypto.gcd(48, 18)
+    let m = crypto.lcm(12, 18)
+    let p1 = crypto.is_prime(97)
+    let p2 = crypto.is_prime(100)
+    print("gcd(48, 18) = {g} | lcm(12, 18) = {m} | prime(97)={p1} prime(100)={p2}")
+    when g != 6 || m != 36 || !p1 || p2 { return 1 }
+
+    // 2. Exponenciacion modular U128 (5^13 % 23 = 21)
+    let b: U128 = 5
+    let e: U128 = 13
+    let mv: U128 = 23
+    let pm: U128 = crypto.pow_mod(b, e, mv)
+    print("pow_mod(5, 13, 23) = {pm}")
+    when pm != 21 { return 2 }
+
+    // 3. Rotaciones de bits (ida y vuelta recupera el original)
+    let orig: U8 = 179
+    let r1: U8 = crypto.rotl8(orig, 3)
+    let r2: U8 = crypto.rotr8(r1, 3)
+    print("rotl8(0x{orig:x}, 3) = 0x{r1:x} -> back = 0x{r2:x}")
+    when r2 != orig { return 3 }
+
+    // 4. XOR cipher + checksum sobre Bytes
+    mut buf = bytes.new(4)
+    defer buf.free()
+    buf = buf.push(69) // 'E'
+    buf = buf.push(86) // 'V'
+    buf = buf.push(79) // 'O'
+    buf = buf.push(78) // 'N'
+
+    let chk_before: U8 = crypto.checksum_xor(buf)
+    let key: U8 = 90
+    crypto.xor_apply(buf, key)
+    crypto.xor_apply(buf, key)
+    let chk_after: U8 = crypto.checksum_xor(buf)
+
+    print("checksum before=0x{chk_before:x} | after roundtrip=0x{chk_after:x}")
+    when chk_before != chk_after { return 4 }
+
+    print("[OK] Todas las pruebas de crypto pasaron.")
+    return 0
+}

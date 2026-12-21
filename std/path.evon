@@ -1,0 +1,111 @@
+module path
+
+// =========================================================
+// HELPERS INTERNOS
+// =========================================================
+
+func slice_str(s: String, start_i, end_i: I64) -> String {
+    mut out = ""
+    when start_i >= end_i { return out }
+    for i in start_i..end_i {
+        out = out + s[i]
+    }
+    return out
+}
+
+func last_slash(p: String) -> I64 {
+    mut pos = -1
+    for i in 0..p.len() {
+        when p[i] == "/" { pos = i }
+    }
+    return pos
+}
+
+func strip_trailing_slash(p: String) -> String {
+    mut end_i = p.len()
+    for step in 0..p.len() {
+        when end_i <= 1 { break }
+        when p[end_i - 1] != "/" { break }
+        end_i = end_i - 1
+    }
+    return slice_str(p, 0, end_i)
+}
+
+// =========================================================
+// API PUBLICA (ESTILO PYTHON)
+// =========================================================
+
+pub func is_abs(p: String) -> Bool {
+    when p.len() == 0 { return false }
+    return p[0] == "/"
+}
+
+pub func clean(p: String) -> String {
+    let n = p.len()
+    when n == 0 { return "." }
+    mut out = ""
+    mut prev_slash = false
+    for i in 0..n {
+        let ch = p[i]
+        when {
+            ch == "/" -> {
+                when !prev_slash {
+                    out = out + "/"
+                    prev_slash = true
+                }
+            }
+            _ -> {
+                out = out + ch
+                prev_slash = false
+            }
+        }
+    }
+    return strip_trailing_slash(out)
+}
+
+pub func join(a, b: String) -> String {
+    when a.len() == 0 { return clean(b) }
+    when b.len() == 0 { return clean(a) }
+    when is_abs(b) { return clean(b) }
+    let left = strip_trailing_slash(a)
+    when left == "/" { return clean("/" + b) }
+    return clean(left + "/" + b)
+}
+
+pub func basename(p: String) -> String {
+    let c = clean(p)
+    when c == "/" { return "/" }
+    let slash = last_slash(c)
+    when slash == -1 { return c }
+    return slice_str(c, slash + 1, c.len())
+}
+
+pub func dir(p: String) -> String {
+    let c = clean(p)
+    let slash = last_slash(c)
+    when slash == -1 { return "." }
+    when slash == 0 { return "/" }
+    return slice_str(c, 0, slash)
+}
+
+pub func ext(p: String) -> String {
+    let base = basename(p)
+    let n = base.len()
+    mut dot = -1
+    for i in 0..n {
+        when base[i] == "." { dot = i }
+    }
+    when dot <= 0 { return "" }
+    return slice_str(base, dot, n)
+}
+
+pub func stem(p: String) -> String {
+    let base = basename(p)
+    let n = base.len()
+    mut dot = -1
+    for i in 0..n {
+        when base[i] == "." { dot = i }
+    }
+    when dot <= 0 { return base }
+    return slice_str(base, 0, dot)
+}

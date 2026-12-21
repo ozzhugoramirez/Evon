@@ -50,9 +50,10 @@ pub func tok_id_from_word(word: String) -> I64 {
     when word == "defer" { return 36 }
 
     // Tipos y literales
-    when word == "I64" || word == "I32" || word == "I16" || word == "U8" || word == "U16" || word == "U32" || word == "U64" || word == "U128" || word == "F64" || word == "F32" || word == "Decimal" || word == "String" || word == "Bool" || word == "List" || word == "Ptr" || word == "Void" {
+    when word == "I64" || word == "I32" || word == "I16" || word == "I8" || word == "U8" || word == "U16" || word == "U32" || word == "U64" || word == "U128" || word == "USize" || word == "ISize" || word == "F64" || word == "F32" || word == "Decimal" || word == "String" || word == "Bool" || word == "List" || word == "Ptr" || word == "Void" {
         return 40
     }
+
     when word == "true" || word == "false" { return 41 }
     when tok_is_digit(word[0]) { return 42 }
 

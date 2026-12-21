@@ -1,40 +1,279 @@
 module str
 
-pub func str_is_empty(s: String) -> Bool => s.len() == 0
+// =========================================================
+// HELPERS INTERNOS
+// =========================================================
 
-pub func str_contains(haystack, needle: String) -> Bool {
-    let n = haystack.len()
-    let m = needle.len()
-    when m == 0 || m > n { return false }
-    let limit = n - m + 1
-    for i in 0..limit {
-        mut ok = true
-        for j in 0..m {
-            let idx = i + j
-            when haystack[idx] != needle[j] {
-                ok = false
-                break
-            }
-        }
-        when ok { return true }
-    }
-    return false
-}
+func is_space(ch: String) -> Bool =>
+    ch == " " || ch == "\t" || ch == "\n" || ch == "\r"
 
-pub func str_starts_with(s, prefix: String) -> Bool {
+func match_at(s, sub: String, pos: I64) -> Bool {
     let n = s.len()
-    let m = prefix.len()
-    when m > n { return false }
-    for i in 0..m {
-        when s[i] != prefix[i] { return false }
+    let m = sub.len()
+    when m == 0 || pos + m > n { return false }
+    for j in 0..m {
+        when s[pos + j] != sub[j] { return false }
     }
     return true
 }
 
-pub func str_repeat(s: String, times: I64) -> String {
+func digit_val(ch: String) -> I64 {
+    when ch == "1" { return 1 }
+    when ch == "2" { return 2 }
+    when ch == "3" { return 3 }
+    when ch == "4" { return 4 }
+    when ch == "5" { return 5 }
+    when ch == "6" { return 6 }
+    when ch == "7" { return 7 }
+    when ch == "8" { return 8 }
+    when ch == "9" { return 9 }
+    return 0
+}
+
+func is_digit_ch(ch: String) -> Bool =>
+    ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4" || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9"
+
+func char_to_upper(ch: String) -> String {
+    when ch == "a" { return "A" }
+    when ch == "b" { return "B" }
+    when ch == "c" { return "C" }
+    when ch == "d" { return "D" }
+    when ch == "e" { return "E" }
+    when ch == "f" { return "F" }
+    when ch == "g" { return "G" }
+    when ch == "h" { return "H" }
+    when ch == "i" { return "I" }
+    when ch == "j" { return "J" }
+    when ch == "k" { return "K" }
+    when ch == "l" { return "L" }
+    when ch == "m" { return "M" }
+    when ch == "n" { return "N" }
+    when ch == "o" { return "O" }
+    when ch == "p" { return "P" }
+    when ch == "q" { return "Q" }
+    when ch == "r" { return "R" }
+    when ch == "s" { return "S" }
+    when ch == "t" { return "T" }
+    when ch == "u" { return "U" }
+    when ch == "v" { return "V" }
+    when ch == "w" { return "W" }
+    when ch == "x" { return "X" }
+    when ch == "y" { return "Y" }
+    when ch == "z" { return "Z" }
+    return ch
+}
+
+func char_to_lower(ch: String) -> String {
+    when ch == "A" { return "a" }
+    when ch == "B" { return "b" }
+    when ch == "C" { return "c" }
+    when ch == "D" { return "d" }
+    when ch == "E" { return "e" }
+    when ch == "F" { return "f" }
+    when ch == "G" { return "g" }
+    when ch == "H" { return "h" }
+    when ch == "I" { return "i" }
+    when ch == "J" { return "j" }
+    when ch == "K" { return "k" }
+    when ch == "L" { return "l" }
+    when ch == "M" { return "m" }
+    when ch == "N" { return "n" }
+    when ch == "O" { return "o" }
+    when ch == "P" { return "p" }
+    when ch == "Q" { return "q" }
+    when ch == "R" { return "r" }
+    when ch == "S" { return "s" }
+    when ch == "T" { return "t" }
+    when ch == "U" { return "u" }
+    when ch == "V" { return "v" }
+    when ch == "W" { return "w" }
+    when ch == "X" { return "x" }
+    when ch == "Y" { return "y" }
+    when ch == "Z" { return "z" }
+    return ch
+}
+
+// =========================================================
+// BUSQUEDA Y COMPARACION
+// =========================================================
+
+pub func starts_with(s, prefix: String) -> Bool =>
+    match_at(s, prefix, 0)
+
+pub func ends_with(s, suffix: String) -> Bool {
+    let n = s.len()
+    let m = suffix.len()
+    when m == 0 || m > n { return false }
+    return match_at(s, suffix, n - m)
+}
+
+pub func contains(s, sub: String) -> Bool {
+    let n = s.len()
+    let m = sub.len()
+    when m == 0 || m > n { return false }
+    let limit = (n - m) + 1
+    for i in 0..limit {
+        when match_at(s, sub, i) { return true }
+    }
+    return false
+}
+
+// =========================================================
+// TRANSFORMACION DE TEXTO
+// =========================================================
+
+pub func trim(s: String) -> String {
+    let n = s.len()
+    when n == 0 { return "" }
+    mut start = 0
+    for i in 0..n {
+        when !is_space(s[i]) { break }
+        start = start + 1
+    }
+    when start >= n { return "" }
+    mut end = n - 1
+    for step in 0..n {
+        when end <= start || !is_space(s[end]) { break }
+        end = end - 1
+    }
     mut out = ""
-    for i in 0..times {
-        out = out + s
+    let lim = end + 1
+    for i in start..lim {
+        out = out + s[i]
     }
     return out
+}
+
+pub func upper(s: String) -> String {
+    mut out = ""
+    for ch in s {
+        out = out + char_to_upper(ch)
+    }
+    return out
+}
+
+pub func lower(s: String) -> String {
+    mut out = ""
+    for ch in s {
+        out = out + char_to_lower(ch)
+    }
+    return out
+}
+
+pub func replace(s, old_sub, new_sub: String) -> String {
+    let n = s.len()
+    let m = old_sub.len()
+    when m == 0 || m > n { return s }
+    mut out = ""
+    mut i = 0
+    for step in 0..n {
+        when i >= n { break }
+        when {
+            match_at(s, old_sub, i) -> {
+                out = out + new_sub
+                i = i + m
+            }
+            _ -> {
+                out = out + s[i]
+                i = i + 1
+            }
+        }
+    }
+    return out
+}
+
+pub func split(s, sep: String) -> List {
+    mut res: List = []
+    let n = s.len()
+    let m = sep.len()
+    when m == 0 {
+        res.push(s)
+        return res
+    }
+    mut cur = ""
+    mut i = 0
+    for step in 0..n {
+        when i >= n { break }
+        when {
+            match_at(s, sep, i) -> {
+                res.push(cur)
+                cur = ""
+                i = i + m
+            }
+            _ -> {
+                cur = cur + s[i]
+                i = i + 1
+            }
+        }
+    }
+    res.push(cur)
+    return res
+}
+
+pub func join(items: List, sep: String) -> String {
+    mut out = ""
+    let n = items.len()
+    for i in 0..n {
+        when i > 0 { out = out + sep }
+        out = out + items[i]
+    }
+    return out
+}
+
+// =========================================================
+// VALIDACION Y CONVERSION SEGURA (SIN TRY/CATCH)
+// =========================================================
+
+pub func is_digits(s: String) -> Bool {
+    let n = s.len()
+    when n == 0 { return false }
+    for ch in s {
+        when !is_digit_ch(ch) { return false }
+    }
+    return true
+}
+
+pub func is_alpha(s: String) -> Bool {
+    let n = s.len()
+    when n == 0 { return false }
+    for ch in s {
+        let up = char_to_upper(ch)
+        let lo = char_to_lower(ch)
+        when up == lo { return false }
+    }
+    return true
+}
+
+pub func to_i64(s: String) -> I64 {
+    let t = trim(s)
+    let n = t.len()
+    when n == 0 { return 0 }
+    mut neg = false
+    mut start = 0
+    when t[0] == "-" {
+        neg = true
+        start = 1
+    }
+    mut acc = 0
+    for i in start..n {
+        when !is_digit_ch(t[i]) { return 0 }
+        acc = (acc * 10) + digit_val(t[i])
+    }
+    when neg { return -acc }
+    return acc
+}
+
+pub func to_i64_or(s: String, fallback: I64) -> I64 {
+    let t = trim(s)
+    let n = t.len()
+    when n == 0 { return fallback }
+    mut start = 0
+    when t[0] == "-" {
+        when n == 1 { return fallback }
+        start = 1
+    }
+    for i in start..n {
+        when !is_digit_ch(t[i]) { return fallback }
+    }
+    return to_i64(t)
 }

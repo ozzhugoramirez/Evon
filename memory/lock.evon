@@ -1,6 +1,7 @@
 module lock
 
-use fs_native
+use fs
+use cli
 use compiler.token
 use Studio
 
@@ -243,16 +244,10 @@ pub action lock_begin(lock_path: String) {
     LockState.count_renamed = 0
     LockState.count_added = 0
 
-    when access(lock_path, 0) != 0 {
-        print("[IMMUNE SYSTEM / evon_self] Creando nuevo grafo estructural: " + lock_path)
-        return
-    }
+    when access(lock_path, 0) != 0 { return }
 
-    let content = fs_native.read_file(lock_path, 524288)
-    when content.len() == 0 {
-        print("[IMMUNE SYSTEM / evon_self] Creando nuevo grafo estructural: " + lock_path)
-        return
-    }
+    let content = fs.read(lock_path, 524288)
+    when content.len() == 0 { return }
 
     let proj = lock_extract_quoted_after(content, "project ")
     when proj != "" { LockState.project_name = proj }
@@ -300,7 +295,6 @@ action index_block_members(file_path, parent_kind, parent_sym: String, toks: Lis
         let tid = token.tok_id_str(tk)
         let tv = token.tok_val(tk)
 
-        // Declaraciones `let x ...` o `mut x ...`
         when tid != "43" && (tv == "let" || tv == "mut") && k + 1 < body_end {
             when token.tok_id_str(toks[k + 1]) == "44" {
                 let m_name = token.tok_val(toks[k + 1])
@@ -333,7 +327,6 @@ action index_block_members(file_path, parent_kind, parent_sym: String, toks: Lis
             }
         }
 
-        // Campos de struct sin `let`/`mut` (ej. `x: I64`)
         when (parent_kind == "struct") && tid == "44" && k + 2 < body_end {
             when token.tok_val(toks[k + 1]) == ":" {
                 let f_name = tv
@@ -546,7 +539,6 @@ pub action lock_commit(lock_path: String) -> I64 {
     mut out = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
     out = out + "project \"" + LockState.project_name + "\"\n\n"
 
-    // Pre-partir old_records una sola vez en memoria (evita O(N^2) de strings)
     mut old_lines: List = []
     mut oline = ""
     for ch in LockState.old_records {
@@ -561,7 +553,6 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 1. Seccion de archivos
     mut fline = ""
     mut total_files = 0
     for ch in LockState.new_files {
@@ -581,7 +572,6 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 2. Seccion de librerias de terceros (pkg) y sus permisos
     mut pline = ""
     mut total_pkgs = 0
     for ch in LockState.new_pkgs {
@@ -603,7 +593,6 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // Pre-partir new_nodes una sola vez
     mut new_list: List = []
     mut nline = ""
     for ch in LockState.new_nodes {
@@ -618,7 +607,6 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 3. Primera pasada: marcar todos los nodos que conservaron su nombre
     for ni in 0..new_list.len() {
         let rec = new_list[ni]
         let code = lock_field(rec, 0)
@@ -631,7 +619,6 @@ pub action lock_commit(lock_path: String) -> I64 {
         }
     }
 
-    // 4. Segunda pasada: clasificar UNCHANGED / MODIFIED / RENAMED / ADDED
     mut total_nodes = 0
     for ni in 0..new_list.len() {
         let rec = new_list[ni]
@@ -666,7 +653,6 @@ pub action lock_commit(lock_path: String) -> I64 {
                         alias_from = lock_field(old_ren, 2)
                         LockState.matched_old_uuids = LockState.matched_old_uuids + "|" + uuid + "|"
                         LockState.count_renamed = LockState.count_renamed + 1
-                        print("[IMMUNE SYSTEM] [RENAMED] " + code + " " + alias_from + " -> " + sym + " (uuid: " + uuid + ")")
                     }
                     _ -> {
                         uuid = "evon-" + lock_hash(file + ":" + code + ":" + sym + ":" + total_nodes)
@@ -697,11 +683,7 @@ pub action lock_commit(lock_path: String) -> I64 {
     }
 
     system("mkdir -p .evon")
-    fs_native.write_file(lock_path, out)
-
-    print("[IMMUNE SYSTEM / evon_self] Grafo actualizado: " + lock_path)
-    print("  - Archivos: " + total_files + " | Nodos: " + total_nodes + " | Paquetes pkg: " + total_pkgs)
-    print("  - Estado: " + LockState.count_unchanged + " sin cambios, " + LockState.count_modified + " modificados, " + LockState.count_renamed + " renombrados, " + LockState.count_added + " nuevos")
+    fs.write(lock_path, out)
     return total_nodes
 }
 
@@ -816,15 +798,13 @@ func lock_replace_word(src, old_w, new_w: String) -> String {
 }
 
 pub action lock_status(lock_path: String) {
-    print("=== EVON PROJECT STATUS ===")
     when access(lock_path, 0) != 0 {
-        print("[!] No se encontro " + lock_path + " en este directorio.")
+        print(cli.yellow("warn:") + " " + lock_path + " not found")
         return
     }
 
-    let content = fs_native.read_file(lock_path, 524288)
+    let content = fs.read(lock_path, 524288)
     let proj = lock_extract_quoted_after(content, "project ")
-    print("Proyecto: " + proj)
 
     mut n_files = 0
     mut n_pkgs = 0
@@ -843,7 +823,7 @@ pub action lock_status(lock_path: String) {
                 }
                 when cur_pkg != "" && lock_str_contains(line, "allow: \"") {
                     let allow_val = lock_extract_quoted_after(line, "allow: ")
-                    pkg_summary = pkg_summary + "  - " + cur_pkg + " (allow: " + allow_val + ")\n"
+                    pkg_summary = pkg_summary + "  - " + cur_pkg + " " + cli.dim("(allow: " + allow_val + ")") + "\n"
                     cur_pkg = ""
                 }
                 when lock_str_contains(line, "node \"") { n_nodes = n_nodes + 1 }
@@ -854,36 +834,36 @@ pub action lock_status(lock_path: String) {
         }
     }
 
-    print("Grafo (.evon/nodes.lock): " + n_files + " archivos | " + n_nodes + " nodos | " + n_pkgs + " paquetes pkg | " + n_renames + " renombres pendientes")
+    print(cli.bold(proj))
+    cli.kv("Graph", "" + n_files + " files, " + n_nodes + " nodes, " + n_pkgs + " pkgs, " + n_renames + " pending renames")
     when pkg_summary != "" {
-        print("Paquetes externos auditados:")
         print(pkg_summary)
     }
 
     when {
         access(".evon/state.axm", 0) == 0 -> {
-            let magic = fs_native.read_file(".evon/state.axm", 4)
+            let magic = fs.read(".evon/state.axm", 4)
             when {
-                magic == "EVON" -> { print("Estado binario (.evon/state.axm): OK (cabecera EVON valida)") }
-                _ -> { print("Estado binario (.evon/state.axm): formato desconocido") }
+                magic == "EVON" -> { cli.kv("State", cli.green("ok") + " " + cli.dim("(.evon/state.axm)")) }
+                _ -> { cli.kv("State", cli.yellow("unknown format")) }
             }
         }
-        _ -> { print("Estado binario (.evon/state.axm): sin estado persistido") }
+        _ -> { cli.kv("State", cli.dim("none")) }
     }
 
     when {
-        access(".evon/ledger.wal", 0) == 0 -> { print("Historial (.evon/ledger.wal): activo") }
-        _ -> { print("Historial (.evon/ledger.wal): vacio") }
+        access(".evon/ledger.wal", 0) == 0 -> { cli.kv("Ledger", cli.green("active") + " " + cli.dim("(.evon/ledger.wal)")) }
+        _ -> { cli.kv("Ledger", cli.dim("empty")) }
     }
 }
 
 pub action lock_fix(lock_path: String) {
     when access(lock_path, 0) != 0 {
-        print("[ERROR] No se encontro " + lock_path)
+        print(cli.red("error:") + " " + lock_path + " not found")
         return
     }
 
-    let content = fs_native.read_file(lock_path, 524288)
+    let content = fs.read(lock_path, 524288)
     let n = content.len()
 
     mut files: List = []
@@ -932,15 +912,14 @@ pub action lock_fix(lock_path: String) {
             let new_sym = lock_extract_quoted_after(block, "sym: ")
             when old_sym != "" && new_sym != "" {
                 had_renames = true
-                print("[EVON FIX] Actualizando referencias: " + old_sym + " -> " + new_sym)
                 for fi in 0..files.len() {
                     let fp = files[fi]
                     when access(fp, 0) == 0 {
-                        let fsrc = fs_native.read_file(fp, 524288)
+                        let fsrc = fs.read(fp, 524288)
                         let updated = lock_replace_word(fsrc, old_sym, new_sym)
                         when updated != fsrc {
-                            fs_native.write_file(fp, updated)
-                            print("  -> Actualizado: " + fp)
+                            fs.write(fp, updated)
+                            print("      " + cli.green("Fixed") + " " + old_sym + " -> " + new_sym + " " + cli.dim("(" + fp + ")"))
                             fixed_count = fixed_count + 1
                         }
                     }
@@ -952,23 +931,21 @@ pub action lock_fix(lock_path: String) {
         i = i + 1
     }
 
-    // Actualizar tambien palabras clave obsoletas (entity->state, law->rule, flow->action)
     for fi in 0..files.len() {
         let fp = files[fi]
         when access(fp, 0) == 0 {
-            let fsrc = fs_native.read_file(fp, 524288)
+            let fsrc = fs.read(fp, 524288)
             mut updated = lock_replace_word(fsrc, "entity", "state")
             updated = lock_replace_word(updated, "law", "rule")
             updated = lock_replace_word(updated, "flow", "action")
             when updated != fsrc {
-                fs_native.write_file(fp, updated)
-                print("[EVON FIX] Palabras clave actualizadas en: " + fp)
+                fs.write(fp, updated)
+                print("      " + cli.green("Fixed") + " keywords " + cli.dim("(" + fp + ")"))
                 fixed_count = fixed_count + 1
             }
         }
     }
 
-    // Limpiar alias_from del nodes.lock una vez aplicados los cambios
     when had_renames {
         mut clean_lock = ""
         mut cur_l = ""
@@ -986,11 +963,10 @@ pub action lock_fix(lock_path: String) {
         when cur_l != "" && !lock_str_contains(cur_l, "alias_from: \"") {
             clean_lock = clean_lock + cur_l
         }
-        fs_native.write_file(lock_path, clean_lock)
+        fs.write(lock_path, clean_lock)
     }
 
-    when {
-        fixed_count == 0 -> { print("[EVON FIX] No hay referencias pendientes por reparar.") }
-        _ -> { print("[OK] Referencias reparadas en " + fixed_count + " archivo(s).") }
+    when fixed_count == 0 {
+        print(cli.dim("Nothing to fix."))
     }
 }

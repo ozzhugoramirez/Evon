@@ -4,6 +4,7 @@ use compiler.token
 use compiler.codegen_llvm
 
 extern func puts(s: String) -> I32
+extern func fputs(s, fp: String) -> I32
 
 state ParserState {
     mut reg_counter: I64 = 0
@@ -18,21 +19,37 @@ state ParserState {
     mut defer_stack: String = ""
     mut block_depth: I64 = 0
     mut current_file: String = ""
+    mut current_mod: String = ""
     mut current_file_imports: String = ""
+    mut current_file_wildcards: String = ""
+    mut last_called_fn: String = ""
     mut fn_owner_file: String = ""
     mut fn_owner_mod: String = ""
     mut fn_sigs: String = ""
     mut known_fns: String = ""
+    mut extern_globals: String = ""
     mut state_fields: String = ""
     mut struct_defs: String = ""
+    mut struct_sizes: String = ""
+    mut struct_aligns: String = ""
     mut struct_field_idx: String = ""
     mut struct_field_ty: String = ""
     mut enum_defs: String = ""
     mut enum_vals: String = ""
     mut rules_list: String = ""
-    mut globals_out: String = ""
-    mut funcs_out: String = ""
-    mut body_out: String = ""
+    mut fp_globals: String = ""
+    mut fp_funcs: String = ""
+    mut fp_body: String = ""
+    mut no_std: Bool = false
+    mut target_triple: String = ""
+}
+
+pub action set_nostd(v: Bool) {
+    ParserState.no_std = v
+}
+
+pub action set_target(t: String) {
+    ParserState.target_triple = t
 }
 
 func ll_raw(ty: String) -> String {
@@ -65,6 +82,14 @@ func dec_digit_val(ch: String) -> I64 {
     when ch == "8" { return 8 }
     when ch == "9" { return 9 }
     return 0
+}
+
+func p_str_to_i64(s: String) -> I64 {
+    mut acc = 0
+    for ch in s {
+        acc = (acc * 10) + dec_digit_val(ch)
+    }
+    return acc
 }
 
 func parse_dec_literal(s: String) -> String {
@@ -113,10 +138,14 @@ func p_str_contains(haystack, needle: String) -> Bool {
     return false
 }
 
+action emit_global(line: String) {
+    fputs(line, ParserState.fp_globals)
+}
+
 action emit_ir(line: String) {
     when {
-        ParserState.in_func -> { ParserState.funcs_out = ParserState.funcs_out + line }
-        _ -> { ParserState.body_out = ParserState.body_out + line }
+        ParserState.in_func -> { fputs(line, ParserState.fp_funcs) }
+        _ -> { fputs(line, ParserState.fp_body) }
     }
 }
 
@@ -126,25 +155,25 @@ action next_label(prefix: String) -> String {
 }
 
 action report_syntax_error(msg: String) {
-    puts("[evon_self / SYNTAX ERROR] " + msg)
+    puts("error[syntax]: " + msg)
     when ParserState.current_file != "" {
-        puts("  -> Archivo: " + ParserState.current_file)
+        puts("  --> " + ParserState.current_file)
     }
     exit(1)
 }
 
 action report_safety_error(msg: String) {
-    puts("[evon_self / SAFETY ERROR] " + msg)
+    puts("error[safety]: " + msg)
     when ParserState.current_file != "" {
-        puts("  -> Archivo: " + ParserState.current_file)
+        puts("  --> " + ParserState.current_file)
     }
     exit(1)
 }
 
 action report_type_error(msg: String) {
-    puts("[evon_self / TYPE ERROR] " + msg)
+    puts("error[type]: " + msg)
     when ParserState.current_file != "" {
-        puts("  -> Archivo: " + ParserState.current_file)
+        puts("  --> " + ParserState.current_file)
     }
     exit(1)
 }
@@ -161,7 +190,7 @@ func parse_trunc_len(spec: String) -> String {
 action ev_to_str_ptr(raw_ty, val_reg, spec: String) -> String {
     when spec == ":x" {
         when raw_ty != "i64" && raw_ty != "i16" && raw_ty != "i8" && raw_ty != "u16" && raw_ty != "u32" && raw_ty != "u64" && raw_ty != "u128" {
-            report_type_error("El especificador {:x} exige un entero (I64, U8, U16, U32, U64 o U128).")
+            report_type_error("format specifier {:x} requires an integer type (I64, U8, U16, U32, U64, or U128)")
         }
         when raw_ty == "u128" {
             ParserState.reg_counter = ParserState.reg_counter + 1
@@ -181,21 +210,21 @@ action ev_to_str_ptr(raw_ty, val_reg, spec: String) -> String {
         return r
     }
     when spec == ":p" {
-        when raw_ty != "rawptr" { report_type_error("El especificador {:p} exige Ptr.") }
+        when raw_ty != "rawptr" { report_type_error("format specifier {:p} requires Ptr") }
         ParserState.reg_counter = ParserState.reg_counter + 1
         let r = "%r" + ParserState.reg_counter
         emit_ir(codegen_llvm.ll_ptr_to_str(r, val_reg))
         return r
     }
     when spec == ":s" {
-        when raw_ty != "ptr" { report_type_error("El especificador {:s} exige String.") }
+        when raw_ty != "ptr" { report_type_error("format specifier {:s} requires String") }
         return val_reg
     }
     when spec == ":d" {
-        when raw_ty != "i64" && raw_ty != "i16" && raw_ty != "dec" && raw_ty != "i8" && raw_ty != "u16" && raw_ty != "u32" && raw_ty != "u64" && raw_ty != "u128" { report_type_error("El especificador {:d} exige un tipo entero o Decimal.") }
+        when raw_ty != "i64" && raw_ty != "i16" && raw_ty != "dec" && raw_ty != "i8" && raw_ty != "u16" && raw_ty != "u32" && raw_ty != "u64" && raw_ty != "u128" { report_type_error("format specifier {:d} requires an integer or Decimal type") }
     }
     when spec.len() >= 3 && spec[0] == ":" && spec[1] == "." {
-        when raw_ty != "ptr" { report_type_error("El especificador {" + spec + "} (%.*s) exige String.") }
+        when raw_ty != "ptr" { report_type_error("format specifier {" + spec + "} requires String") }
         let n_lim = parse_trunc_len(spec)
         ParserState.reg_counter = ParserState.reg_counter + 1
         let r = "%r" + ParserState.reg_counter
@@ -248,26 +277,29 @@ action concat_ir_ptr(acc, piece: String) -> String {
 action emit_lit_str_sym(s: String) -> String {
     ParserState.str_counter = ParserState.str_counter + 1
     let sym = "@.str." + ParserState.str_counter
-    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, s)
+    emit_global(codegen_llvm.ll_str_global(ParserState.str_counter, s))
     return sym
 }
 
 action report_immut_error(var_name: String) {
-    puts("[evon_self / ERROR] No se puede reasignar la variable inmutable '" + var_name + "'.")
-    puts("  -> Declarala con 'mut " + var_name + " = ...' si necesitas modificarla.")
+    puts("error[immut]: cannot reassign immutable variable '" + var_name + "'")
+    puts("  --> declare with 'mut " + var_name + " = ...' to allow mutation")
     when ParserState.current_file != "" {
-        puts("  -> Archivo: " + ParserState.current_file)
+        puts("  --> " + ParserState.current_file)
     }
     exit(1)
 }
 
 action report_undef_fn(fn_name: String) {
-    puts("[evon_self / ERROR] Funcion no definida: '" + fn_name + "'")
+    puts("error[resolve]: undefined function '" + fn_name + "'")
     when fn_name == "print" || fn_name == "println" || fn_name == "input" {
-        puts("  -> Sugerencia: agrega 'use Studio' al inicio de tu archivo.")
+        puts("  --> hint: add 'use Studio' at the top of your file")
     }
     when fn_name != "print" && fn_name != "println" && fn_name != "input" {
-        puts("  -> Verifica el nombre o si falta importar su libreria con 'use <modulo>'.")
+        puts("  --> check the function name or import its module with 'use <module>'")
+    }
+    when ParserState.current_file != "" {
+        puts("  --> " + ParserState.current_file)
     }
     exit(1)
 }
@@ -422,7 +454,8 @@ action emit_axm_bin_functions() {
     ld = ld + "load_done:\n"
     ld = ld + "  ret void\n}\n"
 
-    ParserState.funcs_out = ParserState.funcs_out + sv + ld
+    fputs(sv, ParserState.fp_funcs)
+    fputs(ld, ParserState.fp_funcs)
 }
 
 func str_has_dot(s: String) -> Bool {
@@ -484,8 +517,8 @@ action verify_fn_visible(fn_name: String) {
         when owner_file != "" && owner_file != ParserState.current_file {
             let owner_mod = lookup_table(ParserState.fn_owner_mod, fn_name, "")
             when owner_mod != "" && !p_str_contains(ParserState.current_file_imports, "|" + owner_mod + "|") {
-                puts("[evon_self / IMPORT ERROR] '" + fn_name + "' pertenece al modulo '" + owner_mod + "', pero no fue importado en '" + ParserState.current_file + "'.")
-                puts("  -> Agrega 'use " + owner_mod + "' al inicio de " + ParserState.current_file)
+                puts("error[import]: '" + fn_name + "' belongs to module '" + owner_mod + "', not imported in '" + ParserState.current_file + "'")
+                puts("  --> add 'use " + owner_mod + "' at the top of " + ParserState.current_file)
                 exit(1)
             }
         }
@@ -498,6 +531,9 @@ pub func evon_type_to_ll(tname: String) -> String {
     when tname == "List" { return "%evon.list" }
     when tname == "F64" { return "double" }
     when tname == "F32" { return "float" }
+    when tname == "I8" { return "i8" }
+    when tname == "USize" { return "u64" }
+    when tname == "ISize" { return "i64" }
     when tname == "I16" { return "i16" }
     when tname == "Decimal" { return "dec" }
     when tname == "I32" { return "i32" }
@@ -510,6 +546,33 @@ pub func evon_type_to_ll(tname: String) -> String {
     when tname == "Void" || tname == "" { return "void" }
     when lookup_table(ParserState.struct_defs, tname, "") != "" { return "%struct." + tname }
     return "i64"
+}
+
+func ll_type_size(ll_ty: String) -> I64 {
+    when ll_ty == "i1" || ll_ty == "i8" { return 1 }
+    when ll_ty == "i16" || ll_ty == "u16" { return 2 }
+    when ll_ty == "i32" || ll_ty == "u32" || ll_ty == "float" { return 4 }
+    when ll_ty == "u128" { return 16 }
+    when ll_ty == "%evon.list" { return 24 }
+    let st = strip_struct_prefix(ll_ty)
+    when st != "" {
+        let s_str = lookup_table(ParserState.struct_sizes, st, "0")
+        return p_str_to_i64(s_str)
+    }
+    return 8
+}
+
+func ll_type_align(ll_ty: String) -> I64 {
+    when ll_ty == "i1" || ll_ty == "i8" { return 1 }
+    when ll_ty == "i16" || ll_ty == "u16" { return 2 }
+    when ll_ty == "i32" || ll_ty == "u32" || ll_ty == "float" { return 4 }
+    when ll_ty == "u128" { return 16 }
+    let st = strip_struct_prefix(ll_ty)
+    when st != "" {
+        let a_str = lookup_table(ParserState.struct_aligns, st, "1")
+        return p_str_to_i64(a_str)
+    }
+    return 8
 }
 
 pub func parse_is_arith_op(val: String) -> Bool =>
@@ -552,7 +615,7 @@ action eval_interp_var(expr_name: String, var_names, var_ptrs, var_types: List, 
                 return vt + ":" + r_name
             }
         }
-        report_type_error("Variable no definida en interpolacion de " + fn_name + ": '" + expr_name + "'.")
+        report_type_error("undefined variable '" + expr_name + "' in " + fn_name + " interpolation")
         return "i64:0"
     }
 
@@ -599,27 +662,199 @@ action eval_interp_var(expr_name: String, var_names, var_ptrs, var_types: List, 
         }
     }
 
-    report_type_error("Campo no definido en interpolacion de " + fn_name + ": '" + expr_name + "'.")
+    report_type_error("undefined field '" + expr_name + "' in " + fn_name + " interpolation")
     return "i64:0"
+}
+
+func resolve_wildcard_fn(fn_name: String) -> String {
+    let wc = ParserState.current_file_wildcards
+    when wc == "" || wc == "|" { return "" }
+    mut cur = ""
+    for ch in wc {
+        when {
+            ch == "|" -> {
+                when cur != "" {
+                    let cand = cur + "__" + fn_name
+                    when lookup_table(ParserState.known_fns, cand, "") != "" { return cand }
+                    cur = ""
+                }
+            }
+            _ -> { cur = cur + ch }
+        }
+    }
+    return ""
 }
 
 func resolve_method_fn(st_name, m_name: String) -> String {
     let direct = st_name + "_" + m_name
+    when ParserState.current_mod != "" && ParserState.current_mod != "Studio" {
+        let local_m = ParserState.current_mod + "__" + direct
+        when lookup_table(ParserState.known_fns, local_m, "") != "" { return local_m }
+    }
     when lookup_table(ParserState.known_fns, direct, "") != "" { return direct }
-    when st_name == "Map" && lookup_table(ParserState.known_fns, "map_" + m_name, "") != "" { return "map_" + m_name }
-    when st_name == "VecF64" && lookup_table(ParserState.known_fns, "vec_" + m_name, "") != "" { return "vec_" + m_name }
-    when st_name == "Matrix" && lookup_table(ParserState.known_fns, "mat_" + m_name, "") != "" { return "mat_" + m_name }
-    when st_name == "Bytes" && lookup_table(ParserState.known_fns, "bytes_" + m_name, "") != "" { return "bytes_" + m_name }
-    when st_name == "Buffer" && lookup_table(ParserState.known_fns, "buf_" + m_name, "") != "" { return "buf_" + m_name }
+    let wc_m = resolve_wildcard_fn(direct)
+    when wc_m != "" { return wc_m }
+    when st_name == "Map" {
+        when lookup_table(ParserState.known_fns, "map__map_" + m_name, "") != "" { return "map__map_" + m_name }
+        when lookup_table(ParserState.known_fns, "map_" + m_name, "") != "" { return "map_" + m_name }
+    }
+    when st_name == "VecF64" {
+        when lookup_table(ParserState.known_fns, "vec__vec_" + m_name, "") != "" { return "vec__vec_" + m_name }
+        when lookup_table(ParserState.known_fns, "vec_" + m_name, "") != "" { return "vec_" + m_name }
+    }
+    when st_name == "Matrix" {
+        when lookup_table(ParserState.known_fns, "matrix__mat_" + m_name, "") != "" { return "matrix__mat_" + m_name }
+        when lookup_table(ParserState.known_fns, "mat_" + m_name, "") != "" { return "mat_" + m_name }
+    }
+    when st_name == "Bytes" {
+        when lookup_table(ParserState.known_fns, "bytes__bytes_" + m_name, "") != "" { return "bytes__bytes_" + m_name }
+        when lookup_table(ParserState.known_fns, "bytes_" + m_name, "") != "" { return "bytes_" + m_name }
+    }
+    when st_name == "Buffer" {
+        when lookup_table(ParserState.known_fns, "buffer__buf_" + m_name, "") != "" { return "buffer__buf_" + m_name }
+        when lookup_table(ParserState.known_fns, "buf_" + m_name, "") != "" { return "buf_" + m_name }
+    }
     return ""
 }
 
 func resolve_mod_fn(mod_name, fn_name: String) -> String {
+    let mangled = mod_name + "__" + fn_name
+    when lookup_table(ParserState.known_fns, mangled, "") != "" { return mangled }
+    let mangled_pref = mod_name + "__" + mod_name + "_" + fn_name
+    when lookup_table(ParserState.known_fns, mangled_pref, "") != "" { return mangled_pref }
     let direct = mod_name + "_" + fn_name
     when lookup_table(ParserState.known_fns, direct, "") != "" { return direct }
-    when mod_name == "matrix" && lookup_table(ParserState.known_fns, "mat_" + fn_name, "") != "" { return "mat_" + fn_name }
-    when mod_name == "buffer" && lookup_table(ParserState.known_fns, "buf_" + fn_name, "") != "" { return "buf_" + fn_name }
+    when mod_name == "matrix" {
+        when lookup_table(ParserState.known_fns, "matrix__mat_" + fn_name, "") != "" { return "matrix__mat_" + fn_name }
+        when lookup_table(ParserState.known_fns, "mat_" + fn_name, "") != "" { return "mat_" + fn_name }
+    }
+    when mod_name == "buffer" {
+        when lookup_table(ParserState.known_fns, "buffer__buf_" + fn_name, "") != "" { return "buffer__buf_" + fn_name }
+        when lookup_table(ParserState.known_fns, "buf_" + fn_name, "") != "" { return "buf_" + fn_name }
+    }
     return ""
+}
+
+action eval_lowlevel_builtin(fn_name: String, tokens: List, args_start, args_end: I64, var_names, var_ptrs, var_types: List) -> String {
+    mut c1 = -1
+    mut c2 = -1
+    mut pd = 0
+    for k in args_start..args_end {
+        when token.tok_id_str(tokens[k]) == "43" { continue }
+        let vk = token.tok_val(tokens[k])
+        when vk == "(" || vk == "[" { pd = pd + 1 }
+        when vk == ")" || vk == "]" { pd = pd - 1 }
+        when vk == "," && pd == 0 {
+            when {
+                c1 == -1 -> { c1 = k }
+                c2 == -1 -> { c2 = k }
+            }
+        }
+    }
+
+    when fn_name == "volatile_load" && c1 > args_start {
+        when !ParserState.in_raw {
+            report_safety_error("'volatile_load' is only allowed inside a 'raw { ... }' block")
+        }
+        let p_ev = parse_eval_expr(tokens, args_start, c1, var_names, var_ptrs, var_types)
+        let p_val = token.tok_val(p_ev)
+        let t_ll = evon_type_to_ll(token.tok_val(tokens[c1 + 1]))
+        ParserState.reg_counter = ParserState.reg_counter + 1
+        let dst = "%r" + ParserState.reg_counter
+        emit_ir(codegen_llvm.ll_load_volatile(ll_raw(t_ll), dst, p_val))
+        return t_ll + ":" + dst
+    }
+
+    when fn_name == "volatile_store" && c1 > args_start && c2 > c1 {
+        when !ParserState.in_raw {
+            report_safety_error("'volatile_store' is only allowed inside a 'raw { ... }' block")
+        }
+        let p_ev = parse_eval_expr(tokens, args_start, c1, var_names, var_ptrs, var_types)
+        let p_val = token.tok_val(p_ev)
+        let v_ev = parse_eval_expr(tokens, c1 + 1, c2, var_names, var_ptrs, var_types)
+        let v_ty = token.tok_id_str(v_ev)
+        mut v_val = token.tok_val(v_ev)
+        let t_ll = evon_type_to_ll(token.tok_val(tokens[c2 + 1]))
+        let raw_t = ll_raw(t_ll)
+        when (raw_t == "i8" || raw_t == "i16" || raw_t == "i32") && v_ty == "i64" {
+            ParserState.reg_counter = ParserState.reg_counter + 1
+            let tr = "%r" + ParserState.reg_counter
+            emit_ir(codegen_llvm.ll_trunc_i64(tr, raw_t, v_val))
+            v_val = tr
+        }
+        emit_ir(codegen_llvm.ll_store_volatile(raw_t, p_val, v_val))
+        return "void:"
+    }
+
+    when fn_name == "ptr_add" && c1 > args_start && c2 > c1 {
+        let p_ev = parse_eval_expr(tokens, args_start, c1, var_names, var_ptrs, var_types)
+        let p_val = token.tok_val(p_ev)
+        let idx_ev = parse_eval_expr(tokens, c1 + 1, c2, var_names, var_ptrs, var_types)
+        let idx_val = token.tok_val(idx_ev)
+        let elem_ll = ll_raw(evon_type_to_ll(token.tok_val(tokens[c2 + 1])))
+        ParserState.reg_counter = ParserState.reg_counter + 1
+        let dst = "%r" + ParserState.reg_counter
+        emit_ir(codegen_llvm.ll_gep_typed(dst, elem_ll, p_val, idx_val))
+        return "rawptr:" + dst
+    }
+
+    return ""
+}
+
+action eval_asm_builtin(is_i64: Bool, tokens: List, args_start, args_end: I64, var_names, var_ptrs, var_types: List) -> String {
+    when !ParserState.in_raw {
+        report_safety_error("'asm' and 'asm_i64' are only allowed inside a 'raw { ... }' block")
+    }
+
+    mut arg_starts: List = []
+    mut arg_ends: List = []
+    mut cur = args_start
+    mut pd = 0
+    for k in args_start..args_end {
+        when token.tok_id_str(tokens[k]) == "43" { continue }
+        let vk = token.tok_val(tokens[k])
+        when vk == "(" || vk == "[" { pd = pd + 1 }
+        when vk == ")" || vk == "]" { pd = pd - 1 }
+        when vk == "," && pd == 0 {
+            arg_starts.push("" + cur)
+            arg_ends.push("" + k)
+            cur = k + 1
+        }
+    }
+    when cur < args_end {
+        arg_starts.push("" + cur)
+        arg_ends.push("" + args_end)
+    }
+
+    when arg_starts.len() == 0 { return "void:" }
+
+    let s0 = p_str_to_i64(arg_starts[0])
+    let tmpl = token.tok_val(tokens[s0])
+    mut constraints = ""
+    when arg_starts.len() >= 2 {
+        let s1 = p_str_to_i64(arg_starts[1])
+        constraints = token.tok_val(tokens[s1])
+    }
+
+    mut args_ir = ""
+    mut a_cnt = 0
+    for ai in 2..arg_starts.len() {
+        let as_i = p_str_to_i64(arg_starts[ai])
+        let ae_i = p_str_to_i64(arg_ends[ai])
+        let ev = parse_eval_expr(tokens, as_i, ae_i, var_names, var_ptrs, var_types)
+        when a_cnt > 0 { args_ir = args_ir + ", " }
+        args_ir = args_ir + ll_raw(token.tok_id_str(ev)) + " " + token.tok_val(ev)
+        a_cnt = a_cnt + 1
+    }
+
+    when is_i64 {
+        ParserState.reg_counter = ParserState.reg_counter + 1
+        let dst = "%r" + ParserState.reg_counter
+        emit_ir(codegen_llvm.ll_asm_i64(dst, tmpl, constraints, args_ir))
+        return "i64:" + dst
+    }
+    emit_ir(codegen_llvm.ll_asm_void(tmpl, constraints, args_ir))
+    return "void:"
 }
 
 pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var_ptrs, var_types: List) -> String {
@@ -662,15 +897,33 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         let lhs_ty = ll_raw(token.tok_id_str(lhs_ev))
         let lhs_val = token.tok_val(lhs_ev)
 
+        mut pipe_mod = ""
         mut rhs_s = pipe_pos + 1
         when rhs_s + 2 < end_idx {
             when token.tok_id_str(tokens[rhs_s]) == "44" && token.tok_val(tokens[rhs_s + 1]) == "." {
+                pipe_mod = token.tok_val(tokens[rhs_s])
                 rhs_s = rhs_s + 2
             }
         }
 
-        let target_fn = token.tok_val(tokens[rhs_s])
+        let raw_target_fn = token.tok_val(tokens[rhs_s])
+        mut target_fn = raw_target_fn
+        when {
+            pipe_mod != "" -> {
+                let resolved_p = resolve_mod_fn(pipe_mod, raw_target_fn)
+                when resolved_p != "" { target_fn = resolved_p }
+            }
+            ParserState.current_mod != "" && ParserState.current_mod != "Studio" -> {
+                let local_p = ParserState.current_mod + "__" + raw_target_fn
+                when lookup_table(ParserState.known_fns, local_p, "") != "" { target_fn = local_p }
+            }
+        }
+        when lookup_table(ParserState.known_fns, target_fn, "") == "" {
+            let wc_p = resolve_wildcard_fn(target_fn)
+            when wc_p != "" { target_fn = wc_p }
+        }
         verify_fn_visible(target_fn)
+        ParserState.last_called_fn = target_fn
 
         mut args_ir = lhs_ty + " " + lhs_val
         when rhs_s + 2 < end_idx {
@@ -755,58 +1008,8 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
 
         when op == "+" && (l_ty == "ptr" || r_ty == "ptr") {
-            mut l_ptr = l_val
-            mut r_ptr = r_val
-            when l_ty == "i64" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                l_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_i64_to_str(l_ptr, l_val))
-            }
-            when l_ty == "dec" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                l_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_dec_to_str(l_ptr, l_val))
-            }
-            when l_ty == "double" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                l_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_f64_to_str(l_ptr, l_val))
-            }
-            when l_ty == "i1" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                l_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_bool_to_str(l_ptr, l_val))
-            }
-            when l_ty == "rawptr" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                l_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_ptr_to_str(l_ptr, l_val))
-            }
-            when r_ty == "i64" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                r_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_i64_to_str(r_ptr, r_val))
-            }
-            when r_ty == "dec" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                r_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_dec_to_str(r_ptr, r_val))
-            }
-            when r_ty == "double" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                r_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_f64_to_str(r_ptr, r_val))
-            }
-            when r_ty == "i1" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                r_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_bool_to_str(r_ptr, r_val))
-            }
-            when r_ty == "rawptr" {
-                ParserState.reg_counter = ParserState.reg_counter + 1
-                r_ptr = "%r" + ParserState.reg_counter
-                emit_ir(codegen_llvm.ll_ptr_to_str(r_ptr, r_val))
-            }
+            let l_ptr = ev_to_str_ptr(l_ty, l_val, "")
+            let r_ptr = ev_to_str_ptr(r_ty, r_val, "")
             ParserState.reg_counter = ParserState.reg_counter + 1
             let dst_reg = "%r" + ParserState.reg_counter
             let pfx = "%sc" + ParserState.reg_counter
@@ -1040,10 +1243,25 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                     return "rawptr:" + var_ptrs[vi]
                 }
             }
+            when lookup_table(ParserState.extern_globals, target_v, "") != "" {
+                return "rawptr:@" + target_v
+            }
+            mut fn_cand = target_v
+            when ParserState.current_mod != "" && ParserState.current_mod != "Studio" {
+                let local_f = ParserState.current_mod + "__" + target_v
+                when lookup_table(ParserState.known_fns, local_f, "") != "" { fn_cand = local_f }
+            }
+            when lookup_table(ParserState.known_fns, fn_cand, "") == "" {
+                let wc_f = resolve_wildcard_fn(target_v)
+                when wc_f != "" { fn_cand = wc_f }
+            }
+            when lookup_table(ParserState.known_fns, fn_cand, "") != "" {
+                return "rawptr:@" + fn_cand
+            }
         }
         when v_pre == "*" {
             when !ParserState.in_raw {
-                report_safety_error("Desreferencia de puntero '*p' permitida solo dentro de un bloque 'raw { ... }'.")
+                report_safety_error("pointer dereference '*p' is only allowed inside a 'raw { ... }' block")
             }
             let sub_s = start_idx + 1
             let sub_ev = parse_eval_expr(tokens, sub_s, end_idx, var_names, var_ptrs, var_types)
@@ -1125,6 +1343,9 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                 _ -> { return "i1:0" }
             }
         }
+        when id0 != "43" && v0 == "null" {
+            return "rawptr:null"
+        }
 
         when id0 == "42" {
             when {
@@ -1137,7 +1358,7 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         when id0 == "43" {
             ParserState.str_counter = ParserState.str_counter + 1
             let sym = "@.str." + ParserState.str_counter
-            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, v0)
+            emit_global(codegen_llvm.ll_str_global(ParserState.str_counter, v0))
             return "ptr:" + sym
         }
 
@@ -1150,6 +1371,13 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                     emit_ir(codegen_llvm.ll_load(ll_raw(vt), r_name, var_ptrs[vi]))
                     return vt + ":" + r_name
                 }
+            }
+            let eg_ty = lookup_table(ParserState.extern_globals, v0, "")
+            when eg_ty != "" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let r_eg = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_load_global(r_eg, v0, ll_raw(eg_ty)))
+                return eg_ty + ":" + r_eg
             }
         }
     }
@@ -1250,6 +1478,73 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
         }
     }
 
+    when span >= 6 && token.tok_id_str(tokens[end_idx - 1]) != "43" && token.tok_val(tokens[end_idx - 1]) == ")" {
+        mut lp_ch = -1
+        mut pd_ch = 0
+        let rev_len = end_idx - start_idx
+        for rstep in 0..rev_len {
+            let idx_c = (end_idx - 1) - rstep
+            when token.tok_id_str(tokens[idx_c]) == "43" { continue }
+            let vc = token.tok_val(tokens[idx_c])
+            when vc == ")" { pd_ch = pd_ch + 1 }
+            when vc == "(" {
+                pd_ch = pd_ch - 1
+                when pd_ch == 0 {
+                    lp_ch = idx_c
+                    break
+                }
+            }
+        }
+        when lp_ch >= start_idx + 4 {
+            let dot_ch = lp_ch - 2
+            when token.tok_val(tokens[dot_ch]) == "." && token.tok_id_str(tokens[lp_ch - 1]) == "44" {
+                let recv_ev = parse_eval_expr(tokens, start_idx, dot_ch, var_names, var_ptrs, var_types)
+                let recv_ty = token.tok_id_str(recv_ev)
+                let recv_val = token.tok_val(recv_ev)
+                let st_name = strip_struct_prefix(recv_ty)
+                let m_name = token.tok_val(tokens[lp_ch - 1])
+                when st_name != "" {
+                    let resolved = resolve_method_fn(st_name, m_name)
+                    when resolved != "" {
+                        verify_fn_visible(resolved)
+                        ParserState.last_called_fn = resolved
+                        mut m_args_ir = recv_ty + " " + recv_val
+                        let args_s = lp_ch + 1
+                        let args_e = end_idx - 1
+                        when args_s < args_e {
+                            mut cur_ms = args_s
+                            mut mpd = 0
+                            for mk in args_s..args_e {
+                                when token.tok_id_str(tokens[mk]) == "43" { continue }
+                                let vmk = token.tok_val(tokens[mk])
+                                when vmk == "(" || vmk == "[" { mpd = mpd + 1 }
+                                when vmk == ")" || vmk == "]" { mpd = mpd - 1 }
+                                when vmk == "," && mpd == 0 {
+                                    let ma_ev = parse_eval_expr(tokens, cur_ms, mk, var_names, var_ptrs, var_types)
+                                    m_args_ir = m_args_ir + ", " + ll_raw(token.tok_id_str(ma_ev)) + " " + token.tok_val(ma_ev)
+                                    cur_ms = mk + 1
+                                }
+                            }
+                            when cur_ms < args_e {
+                                let ma_ev = parse_eval_expr(tokens, cur_ms, args_e, var_names, var_ptrs, var_types)
+                                m_args_ir = m_args_ir + ", " + ll_raw(token.tok_id_str(ma_ev)) + " " + token.tok_val(ma_ev)
+                            }
+                        }
+                        let m_ret = lookup_table(ParserState.fn_sigs, resolved, "i64")
+                        when m_ret == "void" {
+                            emit_ir(codegen_llvm.ll_call_typed("", "void", resolved, m_args_ir))
+                            return "void:"
+                        }
+                        ParserState.reg_counter = ParserState.reg_counter + 1
+                        let m_dst = "%r" + ParserState.reg_counter
+                        emit_ir(codegen_llvm.ll_call_typed(m_dst, ll_raw(m_ret), resolved, m_args_ir))
+                        return m_ret + ":" + m_dst
+                    }
+                }
+            }
+        }
+    }
+
     when span >= 5 {
         let t_mod = tokens[start_idx]
         let t_dot = tokens[start_idx + 1]
@@ -1262,7 +1557,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
             let args_s = start_idx + 4
             let args_e = end_idx - 1
 
-            // Caso 1: Metodo sobre instancia de struct (ej: cfg.set(...), v1.dot(v2), a.mul(b))
             for vi in 0..var_names.len() {
                 when var_names[vi] == obj_name {
                     let st_name = strip_struct_prefix(var_types[vi])
@@ -1270,6 +1564,7 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                         let resolved = resolve_method_fn(st_name, m_name)
                         when resolved != "" {
                             verify_fn_visible(resolved)
+                            ParserState.last_called_fn = resolved
                             ParserState.reg_counter = ParserState.reg_counter + 1
                             let obj_reg = "%r" + ParserState.reg_counter
                             emit_ir(codegen_llvm.ll_load(var_types[vi], obj_reg, var_ptrs[vi]))
@@ -1307,10 +1602,10 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                 }
             }
 
-            // Caso 2: Constructor o funcion de modulo (ej: map.new(), vec.new(2), matrix.new(2, 2))
             let mod_resolved = resolve_mod_fn(obj_name, m_name)
             when mod_resolved != "" {
                 verify_fn_visible(mod_resolved)
+                ParserState.last_called_fn = mod_resolved
                 mut c_args_ir = ""
                 mut c_cnt = 0
                 when args_s < args_e {
@@ -1346,7 +1641,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                 return c_ret + ":" + c_dst
             }
 
-            // Caso 3: Llamada clasica modulo.funcion(...)
             let fn_start = start_idx + 2
             return parse_eval_expr(tokens, fn_start, end_idx, var_names, var_ptrs, var_types)
         }
@@ -1360,6 +1654,24 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
             mut fn_name = token.tok_val(t_fn)
             let args_start = start_idx + 2
             let args_end = end_idx - 1
+
+            when (fn_name == "sizeof" || fn_name == "alignof") && args_start + 1 == args_end {
+                let target_ll = evon_type_to_ll(token.tok_val(tokens[args_start]))
+                when {
+                    fn_name == "sizeof" -> { return "i64:" + ll_type_size(target_ll) }
+                    _ -> { return "i64:" + ll_type_align(target_ll) }
+                }
+            }
+
+            when fn_name == "volatile_load" || fn_name == "volatile_store" || fn_name == "ptr_add" {
+                return eval_lowlevel_builtin(fn_name, tokens, args_start, args_end, var_names, var_ptrs, var_types)
+            }
+            when fn_name == "asm" {
+                return eval_asm_builtin(false, tokens, args_start, args_end, var_names, var_ptrs, var_types)
+            }
+            when fn_name == "asm_i64" {
+                return eval_asm_builtin(true, tokens, args_start, args_end, var_names, var_ptrs, var_types)
+            }
 
             when lookup_table(ParserState.struct_defs, fn_name, "") != "" {
                 ParserState.reg_counter = ParserState.reg_counter + 1
@@ -1424,7 +1736,20 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
             when fn_name == "argc" { fn_name = "evon_argc" }
             when fn_name == "argv" { fn_name = "evon_argv" }
 
+            when ParserState.current_mod != "" && ParserState.current_mod != "Studio" {
+                let local_mangled = ParserState.current_mod + "__" + fn_name
+                when lookup_table(ParserState.known_fns, local_mangled, "") != "" {
+                    fn_name = local_mangled
+                }
+            }
+
+            when lookup_table(ParserState.known_fns, fn_name, "") == "" {
+                let wc_fn = resolve_wildcard_fn(fn_name)
+                when wc_fn != "" { fn_name = wc_fn }
+            }
+
             verify_fn_visible(fn_name)
+            ParserState.last_called_fn = fn_name
 
             when (fn_name == "print" || fn_name == "eprint") {
                 mut ev_args: List = []
@@ -1510,7 +1835,7 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
                                     when {
                                         var_expr == "" -> {
                                             when arg_i >= ev_args.len() {
-                                                report_type_error("Faltan argumentos para el formato en " + fn_name + "(...).")
+                                                report_type_error("missing format argument in " + fn_name + "(...)")
                                             }
                                             let ae = ev_args[arg_i]
                                             arg_i = arg_i + 1
@@ -1628,14 +1953,6 @@ pub action parse_eval_expr(tokens: List, start_idx, end_idx: I64, var_names, var
     return "i64:0"
 }
 
-func p_str_to_i64(s: String) -> I64 {
-    mut acc = 0
-    for ch in s {
-        acc = (acc * 10) + dec_digit_val(ch)
-    }
-    return acc
-}
-
 action emit_defers(tokens: List, var_names, var_ptrs, var_types: List) {
     let stack = ParserState.defer_stack
     when stack == "" { return }
@@ -1700,8 +2017,14 @@ func is_stmt_boundary(tokens: List, j, range_end: I64) -> Bool {
     when idj == "10" || idj == "11" || idj == "12" || idj == "14" || idj == "15" || idj == "21" || idj == "30" || idj == "32" {
         return true
     }
-    when vj == "}" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "struct" || vj == "enum" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "start" || vj == "deny" || vj == "raw" || vj == "defer" || vj == "__evon_file" {
+    when vj == "}" || vj == "{" || vj == "pub" || vj == "action" || vj == "state" || vj == "rule" || vj == "require" || vj == "struct" || vj == "packed" || vj == "enum" || vj == "extern" || vj == "module" || vj == "use" || vj == "break" || vj == "continue" || vj == "deny" || vj == "defer" || vj == "__evon_file" {
         return true
+    }
+    when vj == "start" && j + 1 < range_end {
+        when token.tok_val(tokens[j + 1]) == "{" { return true }
+    }
+    when vj == "raw" && j + 1 < range_end {
+        when token.tok_val(tokens[j + 1]) == "{" { return true }
     }
     when vj == "*" && j + 2 < range_end {
         when token.tok_id_str(tokens[j + 1]) == "44" && token.tok_val(tokens[j + 2]) == "=" {
@@ -1791,6 +2114,8 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
         when id != "43" && val == "__evon_file" && i + 1 < range_end {
             ParserState.current_file = token.tok_val(tokens[i + 1])
             ParserState.current_file_imports = "|"
+            ParserState.current_file_wildcards = "|"
+            ParserState.current_mod = ""
             i = i + 2
             continue
         }
@@ -1801,6 +2126,9 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
         }
 
         when id != "43" && val == "module" {
+            when i + 1 < range_end {
+                ParserState.current_mod = token.tok_val(tokens[i + 1])
+            }
             i = i + 2
             continue
         }
@@ -1814,6 +2142,13 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             for step_u in 0..16 {
                 when cur_u + 1 < range_end {
                     when {
+                        token.tok_id_str(tokens[cur_u]) != "43" && token.tok_val(tokens[cur_u]) == "." && token.tok_val(tokens[cur_u + 1]) == "*" -> {
+                            when mod_short != "" {
+                                ParserState.current_file_wildcards = ParserState.current_file_wildcards + mod_short + "|"
+                            }
+                            cur_u = cur_u + 2
+                            break
+                        }
                         token.tok_id_str(tokens[cur_u]) != "43" && token.tok_val(tokens[cur_u]) == "." -> {
                             mod_short = token.tok_val(tokens[cur_u + 1])
                             cur_u = cur_u + 2
@@ -1859,7 +2194,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             continue
         }
 
-        when id != "43" && val == "raw" && i + 1 < range_end {
+        when id != "43" && val == "raw" && i + 1 < range_end && token.tok_val(tokens[i + 1]) == "{" {
             let r_scan = i + 1
             mut open_r = r_scan
             for k in r_scan..range_end {
@@ -1883,7 +2218,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
         when id != "43" && val == "*" && i + 3 < range_end {
             when token.tok_id_str(tokens[i + 1]) == "44" && token.tok_val(tokens[i + 2]) == "=" {
                 when !ParserState.in_raw {
-                    report_safety_error("Escritura por puntero '*p = ...' permitida solo dentro de un bloque 'raw { ... }'.")
+                    report_safety_error("pointer write '*p = ...' is only allowed inside a 'raw { ... }' block")
                 }
                 let ptr_start = i + 1
                 let ptr_end = i + 2
@@ -1902,7 +2237,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
         }
 
-        when id != "43" && val == "start" && i + 1 < range_end {
+        when id != "43" && val == "start" && i + 1 < range_end && token.tok_val(tokens[i + 1]) == "{" {
             let s_scan = i + 1
             mut open_s = s_scan
             for k in s_scan..range_end {
@@ -1998,9 +2333,20 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
                 when lookup_table(ParserState.fn_sigs, fn_name, "") == "" {
                     ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
-                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_extern_decl(ll_raw(ret_ll_ty), fn_name, params_ir)
+                    emit_global(codegen_llvm.ll_extern_decl(ll_raw(ret_ll_ty), fn_name, params_ir))
                 }
                 i = cur
+                continue
+            }
+
+            when i + 3 < range_end && token.tok_id_str(tokens[i + 1]) == "44" && token.tok_val(tokens[i + 2]) == ":" {
+                let g_name = token.tok_val(tokens[i + 1])
+                let g_ll_ty = evon_type_to_ll(token.tok_val(tokens[i + 3]))
+                when lookup_table(ParserState.extern_globals, g_name, "") == "" {
+                    ParserState.extern_globals = ParserState.extern_globals + "|" + g_name + ":" + g_ll_ty + "|"
+                    emit_global(codegen_llvm.ll_extern_global(g_name, ll_raw(g_ll_ty)))
+                }
+                i = i + 4
                 continue
             }
         }
@@ -2032,9 +2378,15 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             continue
         }
 
-        when (id == "21" || (id != "43" && val == "struct")) && i + 2 < range_end {
-            let st_name = token.tok_val(tokens[i + 1])
-            let open_scan = i + 2
+        when (id == "21" || (id != "43" && (val == "struct" || (val == "packed" && i + 1 < range_end && token.tok_val(tokens[i + 1]) == "struct")))) && i + 2 < range_end {
+            mut is_packed = false
+            mut st_base = i
+            when val == "packed" {
+                is_packed = true
+                st_base = i + 1
+            }
+            let st_name = token.tok_val(tokens[st_base + 1])
+            let open_scan = st_base + 2
             mut open_st = open_scan
             for k in open_scan..range_end {
                 when token.tok_id_str(tokens[k]) != "43" && token.tok_val(tokens[k]) == "{" {
@@ -2046,6 +2398,8 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
             mut fields_ir = ""
             mut f_idx = 0
+            mut cur_size = 0
+            mut max_align = 1
             mut fi = open_st + 1
             let f_steps = close_st - fi
             for fs in 0..f_steps {
@@ -2059,6 +2413,14 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                     when token.tok_val(tokens[fi + 1]) == ":" {
                         let fname = token.tok_val(tokens[fi])
                         let ftype = evon_type_to_ll(token.tok_val(tokens[fi + 2]))
+                        let fsz = ll_type_size(ftype)
+                        let fal = ll_type_align(ftype)
+                        when !is_packed {
+                            when fal > max_align { max_align = fal }
+                            let rem = cur_size % fal
+                            when rem != 0 { cur_size = cur_size + (fal - rem) }
+                        }
+                        cur_size = cur_size + fsz
                         when f_idx > 0 { fields_ir = fields_ir + ", " }
                         fields_ir = fields_ir + ll_raw(ftype)
                         ParserState.struct_field_idx = ParserState.struct_field_idx + "|" + st_name + "." + fname + ":" + f_idx + "|"
@@ -2071,8 +2433,18 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 fi = fi + 1
             }
 
+            when !is_packed && max_align > 1 {
+                let tail_rem = cur_size % max_align
+                when tail_rem != 0 { cur_size = cur_size + (max_align - tail_rem) }
+            }
+
             ParserState.struct_defs = ParserState.struct_defs + "|" + st_name + ":1|"
-            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_struct_def(st_name, fields_ir)
+            ParserState.struct_sizes = ParserState.struct_sizes + "|" + st_name + ":" + cur_size + "|"
+            ParserState.struct_aligns = ParserState.struct_aligns + "|" + st_name + ":" + max_align + "|"
+            when {
+                is_packed -> { emit_global(codegen_llvm.ll_struct_def_packed(st_name, fields_ir)) }
+                _ -> { emit_global(codegen_llvm.ll_struct_def(st_name, fields_ir)) }
+            }
             i = close_st + 1
             continue
         }
@@ -2117,7 +2489,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                     emit_ir(codegen_llvm.ll_label(fail_lbl))
                     ParserState.str_counter = ParserState.str_counter + 1
                     let msg_sym = "@.str." + ParserState.str_counter
-                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, "[RULE ROLLBACK] " + r_name)
+                    emit_global(codegen_llvm.ll_str_global(ParserState.str_counter, "[RULE ROLLBACK] " + r_name))
                     emit_ir(codegen_llvm.ll_rule_fail(msg_sym))
 
                     emit_ir(codegen_llvm.ll_label(ok_lbl))
@@ -2157,7 +2529,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                     let fname = token.tok_val(tokens[fi + 1])
                     let ftype = evon_type_to_ll(token.tok_val(tokens[fi + 3]))
                     ParserState.state_fields = ParserState.state_fields + "|" + st_name + "." + fname + ":" + ftype + "|"
-                    ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_state_global(st_name, fname, ll_raw(ftype))
+                    emit_global(codegen_llvm.ll_state_global(st_name, fname, ll_raw(ftype)))
 
                     let f_expr_start = fi + 5
                     mut f_end = f_expr_start
@@ -2199,9 +2571,13 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
         when id == "12" || (id != "43" && val == "action") {
             when i + 2 >= range_end || token.tok_id_str(tokens[i + 1]) != "44" || token.tok_val(tokens[i + 2]) != "(" {
-                report_syntax_error("Declaracion de '" + val + "' mal formada. Se esperaba: " + val + " nombre(...) { ... }")
+                report_syntax_error("malformed '" + val + "' declaration; expected: " + val + " name(...) { ... }")
             }
-            let fn_name = token.tok_val(tokens[i + 1])
+            let raw_fn_name = token.tok_val(tokens[i + 1])
+            mut fn_name = raw_fn_name
+            when ParserState.current_mod != "" && ParserState.current_mod != "Studio" {
+                fn_name = ParserState.current_mod + "__" + raw_fn_name
+            }
             mut p_names: List = []
             mut p_ptrs: List = []
             mut p_types: List = []
@@ -2247,7 +2623,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
 
             when !found_rparen {
-                report_syntax_error("Falta ')' de cierre en la firma de '" + fn_name + "'.")
+                report_syntax_error("missing closing ')' in signature of '" + raw_fn_name + "'")
             }
 
             mut ret_ll_ty = "void"
@@ -2277,7 +2653,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             }
 
             when !is_arrow_fn && !found_open_b {
-                report_syntax_error("Falta '{' o '=>' en el cuerpo de '" + fn_name + "'.")
+                report_syntax_error("expected '{' or '=>' in body of '" + raw_fn_name + "'")
             }
 
             ParserState.fn_sigs = ParserState.fn_sigs + "|" + fn_name + ":" + ret_ll_ty + "|"
@@ -2312,7 +2688,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             let body_start = open_b + 1
             let body_end = find_matching_brace(tokens, open_b, range_end)
             when body_end >= range_end {
-                report_syntax_error("Falta '}' de cierre en el cuerpo de '" + fn_name + "'.")
+                report_syntax_error("missing closing '}' in body of '" + raw_fn_name + "'")
             }
             let prev_def_fn = ParserState.defer_stack
             let prev_bd_fn = ParserState.block_depth
@@ -2791,7 +3167,14 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
             let end_p = scan_expr_end(tokens, expr_start, range_end)
 
             let ev = parse_eval_expr(tokens, expr_start, end_p, var_names, var_ptrs, var_types)
-            let expr_val = token.tok_val(ev)
+            let ev_ty = token.tok_id_str(ev)
+            mut expr_val = token.tok_val(ev)
+            when ParserState.current_ret_type == "i64" && ev_ty == "i32" {
+                ParserState.reg_counter = ParserState.reg_counter + 1
+                let conv_r = "%r" + ParserState.reg_counter
+                emit_ir(codegen_llvm.ll_sext_i32_i64(conv_r, expr_val))
+                expr_val = conv_r
+            }
             emit_defers(tokens, var_names, var_ptrs, var_types)
             emit_ir(codegen_llvm.ll_ret_typed(ll_raw(ParserState.current_ret_type), expr_val))
             ParserState.block_terminated = true
@@ -2980,7 +3363,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
 
                             ParserState.str_counter = ParserState.str_counter + 1
                             let key_sym = "@.str." + ParserState.str_counter
-                            ParserState.globals_out = ParserState.globals_out + codegen_llvm.ll_str_global(ParserState.str_counter, val + "." + fl_name)
+                            emit_global(codegen_llvm.ll_str_global(ParserState.str_counter, val + "." + fl_name))
 
                             emit_ir(codegen_llvm.ll_br_cond(ok_reg, ok_lbl, rb_lbl))
 
@@ -3053,23 +3436,54 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
                 }
             }
             when lp_pos > 0 {
-                let start_j = lp_pos + 1
-                mut p_depth = 1
-                mut close_p = start_j
-                for j in start_j..range_end {
-                    when token.tok_id_str(tokens[j]) == "43" { continue }
-                    let vj = token.tok_val(tokens[j])
-                    when vj == "(" { p_depth = p_depth + 1 }
-                    when vj == ")" {
-                        p_depth = p_depth - 1
-                        when p_depth == 0 {
-                            close_p = j
-                            break
+                let call_end = scan_expr_end(tokens, i, range_end)
+                ParserState.last_called_fn = ""
+                let call_ev = parse_eval_expr(tokens, i, call_end, var_names, var_ptrs, var_types)
+
+                when call_end < range_end && token.tok_id_str(tokens[call_end]) != "43" && token.tok_val(tokens[call_end]) == "{" {
+                    let close_tb = find_matching_brace(tokens, call_end, range_end)
+                    let tb_body_start = call_end + 1
+                    let called_fn = ParserState.last_called_fn
+                    let end_fn = called_fn + "_end"
+                    let has_end = called_fn != "" && lookup_table(ParserState.known_fns, end_fn, "") != ""
+                    let call_ty = token.tok_id_str(call_ev)
+                    let call_val = token.tok_val(call_ev)
+
+                    when {
+                        call_ty == "i1" -> {
+                            let then_lbl = next_label("tb.then")
+                            let end_lbl = next_label("tb.end")
+                            emit_ir(codegen_llvm.ll_br_cond(call_val, then_lbl, end_lbl))
+                            emit_ir(codegen_llvm.ll_label(then_lbl))
+
+                            ParserState.block_terminated = false
+                            ParserState.block_depth = ParserState.block_depth + 1
+                            parse_stmt_range(tokens, tb_body_start, close_tb, var_names, var_ptrs, var_types, var_muts)
+                            ParserState.block_depth = ParserState.block_depth - 1
+                            when !ParserState.block_terminated {
+                                when has_end {
+                                    emit_ir(codegen_llvm.ll_call_typed("", "void", end_fn, ""))
+                                }
+                                emit_ir(codegen_llvm.ll_br(end_lbl))
+                            }
+                            emit_ir(codegen_llvm.ll_label(end_lbl))
+                            ParserState.block_terminated = false
+                        }
+                        _ -> {
+                            ParserState.block_terminated = false
+                            ParserState.block_depth = ParserState.block_depth + 1
+                            parse_stmt_range(tokens, tb_body_start, close_tb, var_names, var_ptrs, var_types, var_muts)
+                            ParserState.block_depth = ParserState.block_depth - 1
+                            when !ParserState.block_terminated && has_end {
+                                emit_ir(codegen_llvm.ll_call_typed("", "void", end_fn, ""))
+                            }
                         }
                     }
+
+                    i = close_tb + 1
+                    continue
                 }
-                let call_end = close_p + 1
-                parse_eval_expr(tokens, i, call_end, var_names, var_ptrs, var_types)
+
                 i = call_end
                 continue
             }
@@ -3177,7 +3591,7 @@ action parse_stmt_range(tokens: List, range_start, range_end: I64, init_names, i
     }
 }
 
-pub action parse_compile_tokens(tokens: List) -> String {
+pub action parse_compile_tokens_to_file(tokens: List, out_path: String) {
     ParserState.reg_counter = 0
     ParserState.str_counter = 0
     ParserState.lbl_counter = 0
@@ -3190,21 +3604,42 @@ pub action parse_compile_tokens(tokens: List) -> String {
     ParserState.defer_stack = ""
     ParserState.block_depth = 0
     ParserState.current_file = ""
+    ParserState.current_mod = ""
     ParserState.current_file_imports = ""
+    ParserState.current_file_wildcards = ""
+    ParserState.last_called_fn = ""
     ParserState.fn_owner_file = ""
     ParserState.fn_owner_mod = ""
     ParserState.fn_sigs = "|printf:i32|snprintf:i32|malloc:ptr|realloc:ptr|strlen:i64|strcmp:i32|memcmp:i32|fopen:ptr|fclose:i32|fread:i64|fwrite:i64|fprintf:i32|fscanf:i32|system:i32|exit:void|evon_argc:i64|evon_argv:ptr|__evon_load_u8:i8|__evon_load_i16:i16|__evon_load_f32:float|__evon_load_f64:double|"
     ParserState.known_fns = "|printf:1|snprintf:1|malloc:1|realloc:1|strlen:1|strcmp:1|memcmp:1|fopen:1|fclose:1|fread:1|fwrite:1|fprintf:1|fscanf:1|system:1|exit:1|evon_argc:1|evon_argv:1|__evon_load_u8:1|__evon_load_i16:1|__evon_load_f32:1|__evon_load_f64:1|"
+    ParserState.extern_globals = ""
     ParserState.state_fields = ""
     ParserState.struct_defs = ""
+    ParserState.struct_sizes = ""
+    ParserState.struct_aligns = ""
     ParserState.struct_field_idx = ""
     ParserState.struct_field_ty = ""
     ParserState.enum_defs = ""
     ParserState.enum_vals = ""
     ParserState.rules_list = ""
-    ParserState.globals_out = codegen_llvm.ll_header()
-    ParserState.funcs_out = ""
-    ParserState.body_out = codegen_llvm.ll_main_open()
+
+    system("mkdir -p .evon/cache")
+    ParserState.fp_globals = fopen(".evon/cache/ir_g.ll", "w")
+    ParserState.fp_funcs = fopen(".evon/cache/ir_f.ll", "w")
+    ParserState.fp_body = fopen(".evon/cache/ir_b.ll", "w")
+
+    when {
+        ParserState.no_std -> {
+            emit_global(codegen_llvm.ll_header_nostd(ParserState.target_triple))
+        }
+        _ -> {
+            when ParserState.target_triple != "" {
+                emit_global("target triple = \"" + ParserState.target_triple + "\"\n")
+            }
+            emit_global(codegen_llvm.ll_header())
+            fputs(codegen_llvm.ll_main_open(), ParserState.fp_body)
+        }
+    }
 
     mut scan_file = ""
     mut scan_mod = ""
@@ -3224,15 +3659,19 @@ pub action parse_compile_tokens(tokens: List) -> String {
             when k > 0 {
                 when token.tok_val(tokens[k - 1]) == "extern" { is_ext = true }
             }
-            when lookup_table(ParserState.known_fns, fn_nm, "") == "" {
-                ParserState.known_fns = ParserState.known_fns + "|" + fn_nm + ":1|"
+            mut reg_nm = fn_nm
+            when !is_ext && scan_mod != "" && scan_mod != "Studio" {
+                reg_nm = scan_mod + "__" + fn_nm
+            }
+            when lookup_table(ParserState.known_fns, reg_nm, "") == "" {
+                ParserState.known_fns = ParserState.known_fns + "|" + reg_nm + ":1|"
             }
             when !is_ext {
-                when scan_file != "" && lookup_table(ParserState.fn_owner_file, fn_nm, "") == "" {
-                    ParserState.fn_owner_file = ParserState.fn_owner_file + "|" + fn_nm + ":" + scan_file + "|"
+                when scan_file != "" && lookup_table(ParserState.fn_owner_file, reg_nm, "") == "" {
+                    ParserState.fn_owner_file = ParserState.fn_owner_file + "|" + reg_nm + ":" + scan_file + "|"
                 }
-                when scan_mod != "" && lookup_table(ParserState.fn_owner_mod, fn_nm, "") == "" {
-                    ParserState.fn_owner_mod = ParserState.fn_owner_mod + "|" + fn_nm + ":" + scan_mod + "|"
+                when scan_mod != "" && lookup_table(ParserState.fn_owner_mod, reg_nm, "") == "" {
+                    ParserState.fn_owner_mod = ParserState.fn_owner_mod + "|" + reg_nm + ":" + scan_mod + "|"
                 }
             }
         }
@@ -3248,9 +3687,15 @@ pub action parse_compile_tokens(tokens: List) -> String {
         emit_axm_bin_functions()
     }
 
-    when {
-        !ParserState.block_terminated -> { ParserState.body_out = ParserState.body_out + codegen_llvm.ll_main_close() }
-        _ -> { ParserState.body_out = ParserState.body_out + "}\n" }
+    when !ParserState.no_std {
+        when {
+            !ParserState.block_terminated -> { fputs(codegen_llvm.ll_main_close(), ParserState.fp_body) }
+            _ -> { fputs("}\n", ParserState.fp_body) }
+        }
     }
-    return ParserState.globals_out + ParserState.funcs_out + ParserState.body_out
+
+    fclose(ParserState.fp_globals)
+    fclose(ParserState.fp_funcs)
+    fclose(ParserState.fp_body)
+    system("cat .evon/cache/ir_g.ll .evon/cache/ir_f.ll .evon/cache/ir_b.ll > " + out_path + " && rm -f .evon/cache/ir_g.ll .evon/cache/ir_f.ll .evon/cache/ir_b.ll")
 }

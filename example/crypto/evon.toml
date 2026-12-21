@@ -1,0 +1,22 @@
+[package]
+name = "crypto"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.evon"
+description = "Libreria crypto para Evon"
+authors = [""]
+license = "MIT"
+
+[capabilities]
+requires = []
+
+[dependencies]
+
+
+[native]
+sources = []
+cflags = []
+ldflags = ""
+
+[assets]
+include = []

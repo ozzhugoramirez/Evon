@@ -1,0 +1,20 @@
+# Artefactos de compilacion
+*.ll
+*.s
+*.o
+*.out
+*.exe
+*.dylib
+*.so
+*.a
+build/
+dist/
+
+# Estado local y cache de Evon
+.evon/cache/
+.evon/state.axm
+.evon/ledger.wal
+
+# Sistema
+.DS_Store
+Thumbs.db

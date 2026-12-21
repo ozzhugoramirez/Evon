@@ -1,9 +1,0 @@
-# Colorear archivos .evon en GitHub usando la gramática de Rust
-*.evon linguist-detectable=true
-*.evon linguist-language=Rust
-
-# Excluir archivos generados (LLVM IR, caché y builds) de las estadísticas
-*.ll linguist-generated=true
-.evon/** linguist-generated=true
-build/** linguist-generated=true
-dist/** linguist-generated=true

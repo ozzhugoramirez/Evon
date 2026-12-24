@@ -9,6 +9,14 @@ programa_prueba
 .evon/build/
 .evon/nodes.lock
 
+/evon
+/evon_stage2
+/evon_stage3
+*.ll
+build/
+dist/
+
+
 dist
  
 build

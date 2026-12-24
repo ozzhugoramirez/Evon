@@ -125,18 +125,18 @@ pub func contains(s, sub: String) -> Bool {
 pub func trim(s: String) -> String {
     let n = s.len()
     when n == 0 { return "" }
-    mut start = 0
+    let start = 0
     for i in 0..n {
         when !is_space(s[i]) { break }
         start = start + 1
     }
     when start >= n { return "" }
-    mut end = n - 1
+    let end = n - 1
     for step in 0..n {
         when end <= start || !is_space(s[end]) { break }
         end = end - 1
     }
-    mut out = ""
+    let out = ""
     let lim = end + 1
     for i in start..lim {
         out = out + s[i]
@@ -145,7 +145,7 @@ pub func trim(s: String) -> String {
 }
 
 pub func upper(s: String) -> String {
-    mut out = ""
+    let out = ""
     for ch in s {
         out = out + char_to_upper(ch)
     }
@@ -153,7 +153,7 @@ pub func upper(s: String) -> String {
 }
 
 pub func lower(s: String) -> String {
-    mut out = ""
+    let out = ""
     for ch in s {
         out = out + char_to_lower(ch)
     }
@@ -164,8 +164,8 @@ pub func replace(s, old_sub, new_sub: String) -> String {
     let n = s.len()
     let m = old_sub.len()
     when m == 0 || m > n { return s }
-    mut out = ""
-    mut i = 0
+    let out = ""
+    let i = 0
     for step in 0..n {
         when i >= n { break }
         when {
@@ -183,15 +183,15 @@ pub func replace(s, old_sub, new_sub: String) -> String {
 }
 
 pub func split(s, sep: String) -> List {
-    mut res: List = []
+    let res: List = []
     let n = s.len()
     let m = sep.len()
     when m == 0 {
         res.push(s)
         return res
     }
-    mut cur = ""
-    mut i = 0
+    let cur = ""
+    let i = 0
     for step in 0..n {
         when i >= n { break }
         when {
@@ -211,7 +211,7 @@ pub func split(s, sep: String) -> List {
 }
 
 pub func join(items: List, sep: String) -> String {
-    mut out = ""
+    let out = ""
     let n = items.len()
     for i in 0..n {
         when i > 0 { out = out + sep }
@@ -248,13 +248,13 @@ pub func to_i64(s: String) -> I64 {
     let t = trim(s)
     let n = t.len()
     when n == 0 { return 0 }
-    mut neg = false
-    mut start = 0
+    let neg = false
+    let start = 0
     when t[0] == "-" {
         neg = true
         start = 1
     }
-    mut acc = 0
+    let acc = 0
     for i in start..n {
         when !is_digit_ch(t[i]) { return 0 }
         acc = (acc * 10) + digit_val(t[i])
@@ -267,7 +267,7 @@ pub func to_i64_or(s: String, fallback: I64) -> I64 {
     let t = trim(s)
     let n = t.len()
     when n == 0 { return fallback }
-    mut start = 0
+    let start = 0
     when t[0] == "-" {
         when n == 1 { return fallback }
         start = 1

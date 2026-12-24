@@ -1,4 +1,0 @@
-module mi_calc
-use fs
-
-pub func double(x: I64) -> I64 => x * 2

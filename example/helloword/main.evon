@@ -1,8 +1,9 @@
 use Studio
-use vault allow [fs]
+
+func Calc(x: I64) -> I64 => (x * 3) + 1
 
 start {
-    let g = vault.guardar_gcd("/tmp/evon_vault.txt", 48, 18)
-    print("Guardado gcd = {g}")
+    let val = Calc(14)
+    print("[" + val + "] Si puedes imaginarlo, puedes programarlo.")
     return 0
 }

@@ -6,21 +6,21 @@ pub struct Map {
 }
 
 pub func map_new() -> Map {
-    mut ks: List = []
-    mut vs: List = []
+    let ks: List = []
+    let vs: List = []
     return Map(keys: ks, vals: vs)
 }
 
 pub func map_set(m: Map, key: String, val: String) -> Map {
-    mut ks = m.keys
-    mut vs = m.vals
+    let ks = m.keys
+    let vs = m.vals
     ks.push(key)
     vs.push(val)
     return Map(keys: ks, vals: vs)
 }
 
 pub func map_get(m: Map, key: String) -> String {
-    mut res = ""
+    let res = ""
     let ks = m.keys
     let vs = m.vals
     for i in 0..ks.len() {

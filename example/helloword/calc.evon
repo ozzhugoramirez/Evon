@@ -1,5 +1,0 @@
-module calc
-
-pub func Mycalcular(a: I64, b: I64) -> I64 {
-    return (a + b) * 2
-}

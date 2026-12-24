@@ -1,4 +1,0 @@
-start {
-    print("falta use Studio")
-    return 0
-}

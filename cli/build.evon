@@ -12,26 +12,24 @@ extern func system(cmd: String) -> I32
 extern func getenv(name: String) -> String
 extern func access(path: String, mode: I64) -> I32
 
-state BuildGraph {
-    mut visited: String = ""
-    mut extra_inputs: String = ""
-    mut auto_native: String = ""
-    mut auto_ldflags: String = ""
-    mut use_cxx_linker: Bool = false
-    mut no_std: Bool = false
-    mut target_triple: String = ""
+let bg_visited: String = ""
+let bg_extra_inputs: String = ""
+let bg_auto_native: String = ""
+let bg_auto_ldflags: String = ""
+let bg_use_cxx_linker: Bool = false
+let bg_no_std: Bool = false
+let bg_target_triple: String = ""
+
+pub func set_extra_inputs(inputs: String) {
+    bg_extra_inputs = inputs
 }
 
-pub action set_extra_inputs(inputs: String) {
-    BuildGraph.extra_inputs = inputs
+pub func set_no_std(v: Bool) {
+    bg_no_std = v
 }
 
-pub action set_no_std(v: Bool) {
-    BuildGraph.no_std = v
-}
-
-pub action set_target(t: String) {
-    BuildGraph.target_triple = t
+pub func set_target(t: String) {
+    bg_target_triple = t
 }
 
 func str_contains(haystack, needle: String) -> Bool {
@@ -40,7 +38,7 @@ func str_contains(haystack, needle: String) -> Bool {
     when m == 0 || m > n { return false }
     let limit = (n - m) + 1
     for i in 0..limit {
-        mut ok = true
+        let ok = true
         for j in 0..m {
             let idx = i + j
             when haystack[idx] != needle[j] {
@@ -66,7 +64,7 @@ func str_ends_with(s, suffix: String) -> Bool {
 }
 
 func str_trim_nl(s: String) -> String {
-    mut out = ""
+    let out = ""
     for ch in s {
         when ch != "\n" && ch != "\r" && ch != " " {
             out = out + ch
@@ -77,7 +75,7 @@ func str_trim_nl(s: String) -> String {
 
 func str_trim_ws(s: String) -> String {
     let n = s.len()
-    mut start = 0
+    let start = 0
     for i in 0..n {
         let ch = s[i]
         when ch != " " && ch != "\t" && ch != "\r" && ch != "\n" {
@@ -85,7 +83,7 @@ func str_trim_ws(s: String) -> String {
         }
         start = start + 1
     }
-    mut end = n
+    let end = n
     for step in 0..n {
         when end <= start { break }
         let ch = s[end - 1]
@@ -94,7 +92,7 @@ func str_trim_ws(s: String) -> String {
         }
         end = end - 1
     }
-    mut out = ""
+    let out = ""
     for k in start..end {
         out = out + s[k]
     }
@@ -102,8 +100,8 @@ func str_trim_ws(s: String) -> String {
 }
 
 func extract_dep_key(line: String) -> String {
-    mut key = ""
-    mut found_eq = false
+    let key = ""
+    let found_eq = false
     for ch in line {
         when ch == "=" {
             found_eq = true
@@ -122,7 +120,7 @@ func lookup_rename(tbl, key: String) -> String {
     when m == 0 || m > n { return "" }
     let limit = (n - m) + 1
     for i in 0..limit {
-        mut ok = true
+        let ok = true
         for j in 0..m {
             let idx = i + j
             when tbl[idx] != needle[j] {
@@ -131,7 +129,7 @@ func lookup_rename(tbl, key: String) -> String {
             }
         }
         when ok {
-            mut res = ""
+            let res = ""
             let start_k = i + m
             for k in start_k..n {
                 let ch = tbl[k]
@@ -144,34 +142,34 @@ func lookup_rename(tbl, key: String) -> String {
     return ""
 }
 
-action add_auto_native(path: String) {
+func add_auto_native(path: String) {
     when path == "" { return }
     when access(path, 0) != 0 { return }
-    when !str_contains("|" + BuildGraph.auto_native, "|" + path + "|") {
-        BuildGraph.auto_native = BuildGraph.auto_native + path + "|"
+    when !str_contains("|" + bg_auto_native, "|" + path + "|") {
+        bg_auto_native = bg_auto_native + path + "|"
     }
 }
 
-action add_auto_ldflags(flags: String) {
+func add_auto_ldflags(flags: String) {
     let t = str_trim_ws(flags)
     when t == "" { return }
-    when !str_contains(" " + BuildGraph.auto_ldflags + " ", " " + t + " ") {
+    when !str_contains(" " + bg_auto_ldflags + " ", " " + t + " ") {
         when {
-            BuildGraph.auto_ldflags == "" -> { BuildGraph.auto_ldflags = t }
-            _ -> { BuildGraph.auto_ldflags = BuildGraph.auto_ldflags + " " + t }
+            bg_auto_ldflags == "" -> { bg_auto_ldflags = t }
+            _ -> { bg_auto_ldflags = bg_auto_ldflags + " " + t }
         }
     }
 }
 
-action collect_toml_native_sources(toml_path, base_dir: String) {
+func collect_toml_native_sources(toml_path, base_dir: String) {
     when access(toml_path, 0) != 0 { return }
     let src = fs.read(toml_path, 65536) + "\n"
     let pkg_ld = lock.lock_extract_quoted_after(src, "ldflags = ")
     when pkg_ld != "" {
         add_auto_ldflags(pkg_ld)
     }
-    mut in_native = false
-    mut line = ""
+    let in_native = false
+    let line = ""
 
     for ch in src {
         when {
@@ -183,15 +181,15 @@ action collect_toml_native_sources(toml_path, base_dir: String) {
                             in_native = t == "[native]"
                         }
                         in_native && str_contains(t, "sources") && str_contains(t, "[") -> {
-                            mut in_q = false
-                            mut item = ""
+                            let in_q = false
+                            let item = ""
                             for c2 in t {
                                 when {
                                     c2 == "\"" -> {
                                         when {
                                             in_q -> {
                                                 when item.len() > 0 {
-                                                    mut full = item
+                                                    let full = item
                                                     when base_dir != "" { full = base_dir + "/" + item }
                                                     add_auto_native(full)
                                                 }
@@ -217,15 +215,15 @@ action collect_toml_native_sources(toml_path, base_dir: String) {
     }
 }
 
-action prepare_native_inputs() -> String {
-    BuildGraph.use_cxx_linker = false
-    let extra = BuildGraph.extra_inputs + BuildGraph.auto_native
+func prepare_native_inputs() -> String {
+    bg_use_cxx_linker = false
+    let extra = bg_extra_inputs + bg_auto_native
     when extra == "" { return "" }
 
     system("mkdir -p .evon/cache")
-    mut link_args = ""
-    mut cur = ""
-    mut idx = 0
+    let link_args = ""
+    let cur = ""
+    let idx = 0
 
     for ch in extra {
         when {
@@ -233,7 +231,7 @@ action prepare_native_inputs() -> String {
                 when cur.len() > 0 {
                     when {
                         str_ends_with(cur, ".cpp") || str_ends_with(cur, ".cc") || str_ends_with(cur, ".cxx") -> {
-                            BuildGraph.use_cxx_linker = true
+                            bg_use_cxx_linker = true
                             let obj_p = ".evon/cache/ext_" + idx + ".o"
                             let rc_cpp = system("clang++ -O2 -c " + cur + " -o " + obj_p)
                             when rc_cpp != 0 {
@@ -265,11 +263,11 @@ action prepare_native_inputs() -> String {
     return link_args
 }
 
-action hash_extra_inputs() -> String {
-    let extra = BuildGraph.extra_inputs + BuildGraph.auto_native
+func hash_extra_inputs() -> String {
+    let extra = bg_extra_inputs + bg_auto_native
     when extra == "" { return "" }
-    mut acc: String = extra
-    mut cur: String = ""
+    let acc: String = extra
+    let cur: String = ""
     for ch in extra {
         when {
             ch == "|" -> {
@@ -289,9 +287,9 @@ action hash_extra_inputs() -> String {
     return acc
 }
 
-action apply_renames_and_warn(tokens: List, renames: String) -> List {
-    mut out: List = []
-    mut warned = "|"
+func apply_renames_and_warn(tokens: List, renames: String) -> List {
+    let out: List = []
+    let warned = "|"
     let n = tokens.len()
     for i in 0..n {
         let t = tokens[i]
@@ -327,19 +325,19 @@ action apply_renames_and_warn(tokens: List, renames: String) -> List {
     return out
 }
 
-pub action toml_get_name() -> String {
+pub func toml_get_name() -> String {
     when access("evon.toml", 0) != 0 { return "" }
     let src = fs.read("evon.toml", 65536)
     return lock.lock_extract_quoted_after(src, "name = ")
 }
 
-pub action toml_get_kind() -> String {
+pub func toml_get_kind() -> String {
     when access("evon.toml", 0) != 0 { return "" }
     let src = fs.read("evon.toml", 65536)
     return lock.lock_extract_quoted_after(src, "kind = ")
 }
 
-pub action toml_get_entry() -> String {
+pub func toml_get_entry() -> String {
     when access("evon.toml", 0) != 0 { return "main.evon" }
     let src = fs.read("evon.toml", 65536)
     let entry = lock.lock_extract_quoted_after(src, "entry = ")
@@ -347,7 +345,7 @@ pub action toml_get_entry() -> String {
     return "main.evon"
 }
 
-pub action toml_get_output() -> String {
+pub func toml_get_output() -> String {
     when access("evon.toml", 0) != 0 { return "app_evon" }
     let src = fs.read("evon.toml", 65536)
     let out_name = lock.lock_extract_quoted_after(src, "output = ")
@@ -357,20 +355,20 @@ pub action toml_get_output() -> String {
     return "app_evon"
 }
 
-pub action toml_get_ldflags() -> String {
+pub func toml_get_ldflags() -> String {
     when access("evon.toml", 0) != 0 { return "" }
     let src = fs.read("evon.toml", 65536)
     return lock.lock_extract_quoted_after(src, "ldflags = ")
 }
 
-pub action verify_dependencies() -> I32 {
+pub func verify_dependencies() -> I32 {
     when access("evon.toml", 0) != 0 { return 0 }
     let src = fs.read("evon.toml", 65536)
     let home = getenv("HOME")
 
-    mut in_deps = false
-    mut missing = 0
-    mut line = ""
+    let in_deps = false
+    let missing = 0
+    let line = ""
 
     for ch in src {
         when {
@@ -417,9 +415,9 @@ pub action verify_dependencies() -> I32 {
     return 0
 }
 
-pub action evon_context(only_std: Bool) -> I32 {
+pub func evon_context(only_std: Bool) -> I32 {
     let home = getenv("HOME")
-    mut llms_path = home + "/.evon/lib/std/llms.txt"
+    let llms_path = home + "/.evon/lib/std/llms.txt"
     when access(llms_path, 0) != 0 {
         llms_path = "std/llms.txt"
     }
@@ -439,7 +437,7 @@ pub action evon_context(only_std: Bool) -> I32 {
     return 0
 }
 
-pub action install_pkg(target: String) -> I32 {
+pub func install_pkg(target: String) -> I32 {
     when target != "" {
         print(cli.yellow("warn:") + " remote install for '" + target + "' is not available yet")
         return 0
@@ -468,7 +466,7 @@ pub action install_pkg(target: String) -> I32 {
     return 0
 }
 
-pub action std_lock() -> I32 {
+pub func std_lock() -> I32 {
     let home = getenv("HOME")
     let std_dir = home + "/.evon/lib/std"
     let lock_path = home + "/.evon/lib/std.lock"
@@ -478,9 +476,9 @@ pub action std_lock() -> I32 {
     let raw_list = fs.read(tmp_list, 65536)
     system("rm -f " + tmp_list)
 
-    mut out = "// std.lock — Manifiesto de integridad oficial (generado por evon_self)\n"
-    mut line = ""
-    mut count = 0
+    let out = "// std.lock — Manifiesto de integridad oficial (generado por evon_self)\n"
+    let line = ""
+    let count = 0
 
     for ch in raw_list {
         when {
@@ -511,7 +509,7 @@ pub action std_lock() -> I32 {
     return 0
 }
 
-pub action std_restore() -> I32 {
+pub func std_restore() -> I32 {
     let home = getenv("HOME")
     let std_dir = home + "/.evon/lib/std"
     let backup_dir = home + "/.evon/lib/.std_backup"
@@ -530,7 +528,7 @@ pub action std_restore() -> I32 {
     return 0
 }
 
-pub action evon_upgrade(current_ver: String) -> I32 {
+pub func evon_upgrade(current_ver: String) -> I32 {
     let home = getenv("HOME")
     let evon_dir = home + "/.evon"
     let base_url = "https://github.com/ozzhugoramirez/Evon/releases/latest/download"
@@ -559,7 +557,7 @@ pub action evon_upgrade(current_ver: String) -> I32 {
     return rc_inst
 }
 
-action verify_std_integrity(rel_path, src: String) {
+func verify_std_integrity(rel_path, src: String) {
     let home = getenv("HOME")
     let lock_path = home + "/.evon/lib/std.lock"
     when access(lock_path, 0) != 0 { return }
@@ -575,13 +573,13 @@ action verify_std_integrity(rel_path, src: String) {
     }
 }
 
-action sandbox_deny(pkg_name, cap: String) {
+func sandbox_deny(pkg_name, cap: String) {
     print(cli.red("sandbox error:") + " '" + pkg_name + "' requires '" + cap + "'")
     print("  -> use " + pkg_name + " allow [" + cap + "]")
     exit(1)
 }
 
-action verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
+func verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
     let n = toks.len()
     for i in 0..n {
         let id = token.tok_id_str(toks[i])
@@ -611,7 +609,7 @@ action verify_pkg_sandbox(pkg_name, allowed_caps: String, toks: List) {
     }
 }
 
-action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> String {
+func resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> String {
     when access(file_path, 0) != 0 { return "" }
     let src = fs.read(file_path, 524288)
     when src.len() == 0 { return "" }
@@ -619,7 +617,7 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
     when std_rel != "" {
         verify_std_integrity(std_rel, src)
         let home_s = getenv("HOME")
-        mut mod_stem = ""
+        let mod_stem = ""
         let rlen = std_rel.len()
         when rlen > 5 {
             let cut = rlen - 5
@@ -645,7 +643,7 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
     }
 
     let n = toks.len()
-    mut merged_deps = ""
+    let merged_deps = ""
 
     for i in 0..n {
         let id = token.tok_id_str(toks[i])
@@ -653,8 +651,8 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
         when id != "43" && v == "use" {
             when i + 1 < n {
                 when token.tok_id_str(toks[i + 1]) == "44" {
-                    mut mod_path = token.tok_val(toks[i + 1])
-                    mut k = i + 2
+                    let mod_path = token.tok_val(toks[i + 1])
+                    let k = i + 2
                     for step in 0..8 {
                         when k + 1 < n {
                             when {
@@ -671,7 +669,7 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
                         }
                     }
 
-                    mut dep_allow = ""
+                    let dep_allow = ""
                     when k + 1 < n {
                         let t_allow = token.tok_val(toks[k])
                         let t_lbrack = token.tok_val(toks[k + 1])
@@ -688,13 +686,13 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
                     }
 
                     let key = "|" + mod_path + "|"
-                    when !str_contains(BuildGraph.visited, key) {
-                        BuildGraph.visited = BuildGraph.visited + key
+                    when !str_contains(bg_visited, key) {
+                        bg_visited = bg_visited + key
                         let home = getenv("HOME")
-                        mut dep_file = mod_path + ".evon"
-                        mut dep_std_rel = ""
-                        mut dep_pkg_name = ""
-                        mut dep_pkg_allow = ""
+                        let dep_file = mod_path + ".evon"
+                        let dep_std_rel = ""
+                        let dep_pkg_name = ""
+                        let dep_pkg_allow = ""
 
                         when access(dep_file, 0) != 0 {
                             when access("src/" + mod_path + ".evon", 0) == 0 {
@@ -758,16 +756,16 @@ action resolve_recursive(file_path, std_rel, pkg_name, pkg_allow: String) -> Str
     return merged_deps + "\n__evon_file \"" + file_path + "\"\n" + src + "\n"
 }
 
-action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 {
+func compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 {
     when verify_dependencies() != 0 { return 1 }
 
     lock.lock_begin(".evon/nodes.lock")
 
     print("  " + cli.cyan("Compiling") + " " + entrada)
-    BuildGraph.auto_native = ""
-    BuildGraph.auto_ldflags = ""
+    bg_auto_native = ""
+    bg_auto_ldflags = ""
     collect_toml_native_sources("evon.toml", "")
-    BuildGraph.visited = "|" + entrada + "|"
+    bg_visited = "|" + entrada + "|"
     let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
@@ -780,27 +778,27 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
     let raw_tokens = lexer.lex_tokenize(full_src)
     let tokens = apply_renames_and_warn(raw_tokens, lock.lock_get_renames())
 
-    parser.set_nostd(BuildGraph.no_std)
-    parser.set_target(BuildGraph.target_triple)
+    parser.set_nostd(bg_no_std)
+    parser.set_target(bg_target_triple)
     parser.parse_compile_tokens_to_file(tokens, ir_path)
 
     let extra_link = prepare_native_inputs()
-    let ldflags = BuildGraph.auto_ldflags
-    mut linker = "clang"
-    when BuildGraph.use_cxx_linker { linker = "clang++" }
+    let ldflags = bg_auto_ldflags
+    let linker = "clang"
+    when bg_use_cxx_linker { linker = "clang++" }
 
-    mut link_cmd = ""
+    let link_cmd = ""
     when {
-        BuildGraph.no_std -> {
+        bg_no_std -> {
             link_cmd = "clang -O2 -ffreestanding -nostdlib -Wno-override-module -c " + ir_path + " -o " + bin_path
-            when BuildGraph.target_triple != "" {
-                link_cmd = "clang --target=" + BuildGraph.target_triple + " -O2 -ffreestanding -nostdlib -Wno-override-module -c " + ir_path + " -o " + bin_path
+            when bg_target_triple != "" {
+                link_cmd = "clang --target=" + bg_target_triple + " -O2 -ffreestanding -nostdlib -Wno-override-module -c " + ir_path + " -o " + bin_path
             }
         }
         _ -> {
             link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
-            when BuildGraph.target_triple != "" {
-                link_cmd = linker + " --target=" + BuildGraph.target_triple + " -O3 -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
+            when bg_target_triple != "" {
+                link_cmd = linker + " --target=" + bg_target_triple + " -O3 -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
             }
             when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
         }
@@ -818,12 +816,12 @@ action compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I3
     return rc
 }
 
-pub action build_file(entrada, ir_path, bin_path: String) -> I32 {
+pub func build_file(entrada, ir_path, bin_path: String) -> I32 {
     return compile_internal(entrada, ir_path, bin_path, true)
 }
 
-pub action build_project(custom_entry: String) -> I32 {
-    mut entry = custom_entry
+pub func build_project(custom_entry: String) -> I32 {
+    let entry = custom_entry
     when entry == "" {
         entry = toml_get_entry()
     }
@@ -835,15 +833,15 @@ pub action build_project(custom_entry: String) -> I32 {
     return compile_internal(entry, tmp_ir, bin_path, false)
 }
 
-pub action run_cached(entrada: String) -> I32 {
+pub func run_cached(entrada: String) -> I32 {
     when verify_dependencies() != 0 { return 1 }
 
     lock.lock_begin(".evon/nodes.lock")
 
-    BuildGraph.auto_native = ""
-    BuildGraph.auto_ldflags = ""
+    bg_auto_native = ""
+    bg_auto_ldflags = ""
     collect_toml_native_sources("evon.toml", "")
-    BuildGraph.visited = "|" + entrada + "|"
+    bg_visited = "|" + entrada + "|"
     let full_src = resolve_recursive(entrada, "", "", "")
 
     when full_src.len() == 0 {
@@ -851,7 +849,7 @@ pub action run_cached(entrada: String) -> I32 {
         return 1
     }
 
-    let ldflags = BuildGraph.auto_ldflags
+    let ldflags = bg_auto_ldflags
     let extra_sig = hash_extra_inputs()
     let src_hash = lock.lock_hash(entrada + "|" + ldflags + "|" + extra_sig + "|" + full_src)
     let cache_bin = ".evon/cache/run.bin"
@@ -876,9 +874,9 @@ pub action run_cached(entrada: String) -> I32 {
     parser.parse_compile_tokens_to_file(tokens, cache_ir)
 
     let extra_link = prepare_native_inputs()
-    mut linker = "clang"
-    when BuildGraph.use_cxx_linker { linker = "clang++" }
-    mut link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + cache_ir + extra_link + " -o " + cache_bin
+    let linker = "clang"
+    when bg_use_cxx_linker { linker = "clang++" }
+    let link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + cache_ir + extra_link + " -o " + cache_bin
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
     system("rm -f " + cache_ir)
@@ -895,8 +893,8 @@ pub action run_cached(entrada: String) -> I32 {
     return rc
 }
 
-pub action run_tests(target_dir: String, verbose: Bool) -> I32 {
-    mut dir = target_dir
+pub func run_tests(target_dir: String, verbose: Bool) -> I32 {
+    let dir = target_dir
     when dir == "" { dir = "tests" }
 
     when access(dir, 0) != 0 {
@@ -916,17 +914,17 @@ pub action run_tests(target_dir: String, verbose: Bool) -> I32 {
     let fail_list = fs.read(tmp_fail, 65536)
     system("rm -f " + tmp_pass + " " + tmp_fail)
 
-    mut passed = 0
-    mut failed = 0
+    let passed = 0
+    let failed = 0
 
-    mut line = ""
+    let line = ""
     for ch in pass_list {
         when {
             ch == "\n" || ch == "\r" -> {
                 when line.len() > 0 {
                     system("rm -f " + tmp_bin + " " + tmp_bin + ".ll")
                     let rc_build = system("evon build " + line + " -o " + tmp_bin + " >/dev/null 2>&1")
-                    mut rc = rc_build
+                    let rc = rc_build
                     when rc_build == 0 {
                         when {
                             verbose -> { rc = system(tmp_bin) }

@@ -41,9 +41,9 @@ pub func wait_sec(sec: I64) {
 // Pausa en milisegundos
 pub func sleep_ms(ms: I64) {
     when ms <= 0 { return }
-    mut rem = ms
+    let rem = ms
     for rem > 0 {
-        mut chunk = rem
+        let chunk = rem
         when chunk > 500 { chunk = 500 }
         let usec: U32 = chunk * 1000
         usleep(usec)
@@ -62,11 +62,11 @@ pub func date_utc(ts: I64) -> String {
     let era = z / 146097
     let doe = z - (era * 146097)
     let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
-    mut y = yoe + (era * 400)
+    let y = yoe + (era * 400)
     let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100))
     let mp = ((5 * doy) + 2) / 153
     let d = doy - (((153 * mp) + 2) / 5) + 1
-    mut m = mp - 9
+    let m = mp - 9
     when mp < 10 { m = mp + 3 }
     when m <= 2 { y = y + 1 }
     return pad4(y) + "-" + pad2(m) + "-" + pad2(d)

@@ -1,0 +1,7 @@
+*.ll
+*.o
+build/
+.evon/cache/
+.evon/state.axm
+.evon/ledger.wal
+.DS_Store

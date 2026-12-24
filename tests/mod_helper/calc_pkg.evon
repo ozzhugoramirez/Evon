@@ -1,7 +1,0 @@
-module calc_pkg
-use Studio
-
-pub func triple(x: I64) -> I64 {
-    print("")
-    return x * 3
-}

@@ -23,12 +23,12 @@ pub func lex_is_two_char_op(a, b: String) -> Bool {
 }
 
 pub func lex_tokenize(src: String) -> List {
-    mut tokens: List = []
-    mut buf = ""
-    mut in_string = false
-    mut in_comment = false
-    mut in_block_comment = false
-    mut i = 0
+    let tokens: List = []
+    let buf = ""
+    let in_string = false
+    let in_comment = false
+    let in_block_comment = false
+    let i = 0
     let n = src.len()
 
     for step in 0..n {

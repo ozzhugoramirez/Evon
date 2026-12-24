@@ -12,7 +12,7 @@ extern func system(cmd: String) -> I32
 extern func malloc(size: I64) -> String
 
 func trim_nl(s: String) -> String {
-    mut out = ""
+    let out = ""
     for ch in s {
         when ch != "\n" && ch != "\r" {
             out = out + ch
@@ -22,7 +22,7 @@ func trim_nl(s: String) -> String {
 }
 
 func parse_i64(s: String) -> I64 {
-    mut acc = 0
+    let acc = 0
     for ch in s {
         when ch == "0" { acc = (acc * 10) + 0 }
         when ch == "1" { acc = (acc * 10) + 1 }
@@ -50,7 +50,7 @@ pub func exec_out(cmd: String) -> String {
     let fp = popen(cmd, "r")
     when fp == null { return "" }
     let buf = malloc(4096)
-    mut out = ""
+    let out = ""
     for {
         let r = fgets(buf, 4096, fp)
         when r == null { break }

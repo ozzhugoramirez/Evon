@@ -11,7 +11,7 @@ pub struct Bytes {
 }
 
 pub func bytes_new(cap: I64) -> Bytes {
-    mut c = cap
+    let c = cap
     when c < 8 { c = 8 }
     let p = malloc(c)
     return Bytes(data: p, len: 0, cap: c)
@@ -22,8 +22,8 @@ pub func bytes_free(b: Bytes) {
 }
 
 pub func bytes_push(b: Bytes, val: U8) -> Bytes {
-    mut d = b.data
-    mut c = b.cap
+    let d = b.data
+    let c = b.cap
     let n = b.len
     when n >= c {
         c = c * 2

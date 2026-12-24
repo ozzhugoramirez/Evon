@@ -1,8 +1,0 @@
-use Studio
-use mod
-
-start {
-    let r = mod.double(21)
-    print("[TEST mi_calc] resultado: " + r)
-    return 0
-}

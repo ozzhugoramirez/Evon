@@ -23,7 +23,7 @@ pub func input(prompt: String) -> String {
     let buf = calloc(1, 1024)
     let n = read(0, buf, 1023)
     when n <= 0 { return "" }
-    mut out = ""
+    let out = ""
     for ch in buf {
         when ch == "\n" || ch == "\r" { break }
         out = out + ch

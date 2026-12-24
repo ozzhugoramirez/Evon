@@ -1,4 +1,0 @@
-use Studio
-func rota
-    print("no deberia compilar")
-start { return 0 }

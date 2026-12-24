@@ -5,7 +5,7 @@ module path
 // =========================================================
 
 func slice_str(s: String, start_i, end_i: I64) -> String {
-    mut out = ""
+    let out = ""
     when start_i >= end_i { return out }
     for i in start_i..end_i {
         out = out + s[i]
@@ -14,7 +14,7 @@ func slice_str(s: String, start_i, end_i: I64) -> String {
 }
 
 func last_slash(p: String) -> I64 {
-    mut pos = -1
+    let pos = -1
     for i in 0..p.len() {
         when p[i] == "/" { pos = i }
     }
@@ -22,7 +22,7 @@ func last_slash(p: String) -> I64 {
 }
 
 func strip_trailing_slash(p: String) -> String {
-    mut end_i = p.len()
+    let end_i = p.len()
     for step in 0..p.len() {
         when end_i <= 1 { break }
         when p[end_i - 1] != "/" { break }
@@ -43,8 +43,8 @@ pub func is_abs(p: String) -> Bool {
 pub func clean(p: String) -> String {
     let n = p.len()
     when n == 0 { return "." }
-    mut out = ""
-    mut prev_slash = false
+    let out = ""
+    let prev_slash = false
     for i in 0..n {
         let ch = p[i]
         when {
@@ -91,7 +91,7 @@ pub func dir(p: String) -> String {
 pub func ext(p: String) -> String {
     let base = basename(p)
     let n = base.len()
-    mut dot = -1
+    let dot = -1
     for i in 0..n {
         when base[i] == "." { dot = i }
     }
@@ -102,7 +102,7 @@ pub func ext(p: String) -> String {
 pub func stem(p: String) -> String {
     let base = basename(p)
     let n = base.len()
-    mut dot = -1
+    let dot = -1
     for i in 0..n {
         when base[i] == "." { dot = i }
     }

@@ -1,5 +1,0 @@
-[package]
-name = "mem_test"
-version = "0.1.0"
-entry = "main.evon"
-output = "mem_test"

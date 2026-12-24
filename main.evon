@@ -48,8 +48,8 @@ start {
             build.install_pkg(pkg_arg)
         }
         cmd == "test" -> {
-            mut dir_arg = ""
-            mut verbose = false
+            let dir_arg = ""
+            let verbose = false
             for k in 2..n_args {
                 let arg = argv(k)
                 when {
@@ -76,7 +76,7 @@ start {
                     let lib_name = arg3
                     system("mkdir -p " + lib_name + "/.evon " + lib_name + "/src " + lib_name + "/tests")
 
-                    mut toml = "[package]\n"
+                    let toml = "[package]\n"
                     toml = toml + "name = \"" + lib_name + "\"\n"
                     toml = toml + "version = \"0.1.0\"\n"
                     toml = toml + "kind = \"lib\"\n"
@@ -95,11 +95,11 @@ start {
                     toml = toml + "include = []\n"
                     fs.write(lib_name + "/evon.toml", toml)
 
-                    mut mod_tpl = "module " + lib_name + "\n\n"
+                    let mod_tpl = "module " + lib_name + "\n\n"
                     mod_tpl = mod_tpl + "pub func double(x: I64) -> I64 => x * 2\n"
                     fs.write(lib_name + "/src/mod.evon", mod_tpl)
 
-                    mut test_tpl = "use Studio\n"
+                    let test_tpl = "use Studio\n"
                     test_tpl = test_tpl + "use " + lib_name + "\n\n"
                     test_tpl = test_tpl + "start {\n"
                     test_tpl = test_tpl + "    let r = " + lib_name + ".double(21)\n"
@@ -109,13 +109,13 @@ start {
                     test_tpl = test_tpl + "}\n"
                     fs.write(lib_name + "/tests/pass_01_basic.evon", test_tpl)
 
-                    mut gi = "*.ll\n*.s\n*.o\n*.out\n*.exe\n*.dylib\n*.so\n*.a\nbuild/\ndist/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\nThumbs.db\n"
+                    let gi = "*.ll\n*.s\n*.o\n*.out\n*.exe\n*.dylib\n*.so\n*.a\nbuild/\ndist/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\nThumbs.db\n"
                     fs.write(lib_name + "/.gitignore", gi)
 
-                    mut readme = "# " + lib_name + "\n\nLibreria para Evon.\n\n```bash\nevon test\nevon install\n```\n"
+                    let readme = "# " + lib_name + "\n\nLibreria para Evon.\n\n```bash\nevon test\nevon install\n```\n"
                     fs.write(lib_name + "/README.md", readme)
 
-                    mut init_lock = "// nodes.lock — Indice estructural de libreria (generado por evon_self)\n"
+                    let init_lock = "// nodes.lock — Indice estructural de libreria (generado por evon_self)\n"
                     init_lock = init_lock + "project \"" + lib_name + "\"\n"
                     fs.write(lib_name + "/.evon/nodes.lock", init_lock)
 
@@ -128,7 +128,7 @@ start {
                     let proj = arg2
                     system("mkdir -p " + proj + "/.evon")
 
-                    mut toml = "[package]\n"
+                    let toml = "[package]\n"
                     toml = toml + "name = \"" + proj + "\"\n"
                     toml = toml + "version = \"0.1.0\"\n"
                     toml = toml + "entry = \"main.evon\"\n"
@@ -136,7 +136,7 @@ start {
                     toml = toml + "[dependencies]\n"
                     fs.write(proj + "/evon.toml", toml)
 
-                    mut tpl = "use Studio\n\n"
+                    let tpl = "use Studio\n\n"
                     tpl = tpl + "func calc(x: I64) -> I64 => (x * 3) + 1\n\n"
                     tpl = tpl + "start {\n"
                     tpl = tpl + "    let val = calc(14)\n"
@@ -145,10 +145,10 @@ start {
                     tpl = tpl + "}\n"
                     fs.write(proj + "/main.evon", tpl)
 
-                    mut gi = "*.ll\n*.o\nbuild/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\n"
+                    let gi = "*.ll\n*.o\nbuild/\n.evon/cache/\n.evon/state.axm\n.evon/ledger.wal\n.DS_Store\n"
                     fs.write(proj + "/.gitignore", gi)
 
-                    mut init_lock = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
+                    let init_lock = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
                     init_lock = init_lock + "project \"" + proj + "\"\n"
                     fs.write(proj + "/.evon/nodes.lock", init_lock)
 
@@ -163,12 +163,12 @@ start {
             lock.lock_fix(".evon/nodes.lock")
         }
         cmd == "build" -> {
-            mut input_file = ""
-            mut custom_out = ""
-            mut extra_inputs = ""
-            mut no_std = false
-            mut target_triple = ""
-            mut skip_next = false
+            let input_file = ""
+            let custom_out = ""
+            let extra_inputs = ""
+            let no_std = false
+            let target_triple = ""
+            let skip_next = false
 
             for k in 2..n_args {
                 when skip_next {
@@ -213,8 +213,8 @@ start {
             }
         }
         cmd == "run" -> {
-            mut input_file = ""
-            mut extra_inputs = ""
+            let input_file = ""
+            let extra_inputs = ""
 
             for k in 2..n_args {
                 let arg = argv(k)

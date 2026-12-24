@@ -1,27 +1,27 @@
 // nodes.lock — Indice estructural del proyecto (generado por evon_self)
-project "evon_project"
+project "helloword"
 
 file "main.evon" {
-    hash: "evon:048c202f24e13fdf"
+    hash: "evon:39fb7f031f886e98"
 }
 
-pkg "vault" {
-    hash: "evon:0afe6a602ee54b84"
-    allow: "fs"
-}
-
-pkg "crypto" {
-    hash: "evon:1c83e23d24e2daa4"
-    allow: "none"
-}
-
-node "evon-evon:1a76684436d6874d" {
-    kind: 0x0306
-    code: "var"
-    sym: "g"
+node "evon-evon:0221dc62322c8c23" {
+    kind: 0x0204
+    code: "func"
+    sym: "Calc"
     file: "main.evon"
     pub: false
-    hash: "evon:230047ee1668e2ba"
+    hash: "evon:126652aa248cd952"
+    body_hash: "evon:02315e3c1237930e"
+}
+
+node "evon-evon:27cf3b1907616c6f" {
+    kind: 0x0306
+    code: "var"
+    sym: "val"
+    file: "main.evon"
+    pub: false
+    hash: "evon:0d5048b6166e5d82"
     body_hash: "evon:0e3074c62d3a7154"
 }
 

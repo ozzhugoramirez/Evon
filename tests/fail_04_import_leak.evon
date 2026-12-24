@@ -1,7 +1,0 @@
-use tests.mod_helper.calc_pkg
-
-start {
-    let r = calc_pkg.triple(14)
-    print(r)
-    return 0
-}

@@ -3,12 +3,11 @@ module token
 // =========================================================
 // TABLA DE IDs NUMERICOS FIJOS (OPCODES DEL LENGUAJE)
 // =========================================================
-//   10 = let       11 = mut       12 = func      13 = extern
-//   14 = pub       15 = return    16 = use       17 = module
-//   20 = state     21 = struct    22 = rule      23 = action
-//   24 = deny      25 = ensure    26 = main      27 = Runtime
-//   30 = when      31 = match     32 = for       33 = in
-//   34 = break     35 = continue
+//   10 = let       12 = func      13 = extern    14 = pub
+//   15 = return    16 = use       17 = module    18 = const
+//   21 = struct
+//   30 = when      32 = for       33 = in        34 = break
+//   35 = continue  36 = defer
 //   40 = TYPE      41 = BOOL      42 = NUMBER    43 = STRING
 //   44 = IDENT     50 = SYMBOL
 // =========================================================
@@ -22,27 +21,19 @@ pub func tok_is_digit(ch: String) -> Bool {
 pub func tok_id_from_word(word: String) -> I64 {
     // Declaraciones y modulos
     when word == "let" { return 10 }
-    when word == "mut" { return 11 }
     when word == "func" { return 12 }
     when word == "extern" { return 13 }
     when word == "pub" { return 14 }
     when word == "return" { return 15 }
     when word == "use" { return 16 }
     when word == "module" { return 17 }
+    when word == "const" { return 18 }
 
-    // Pilares estructurales
-    when word == "state" || word == "entity" { return 20 }
+    // Tipos de usuario
     when word == "struct" { return 21 }
-    when word == "rule" || word == "law" { return 22 }
-    when word == "action" || word == "flow" { return 23 }
-    when word == "deny" { return 24 }
-    when word == "ensure" { return 25 }
-    when word == "main" { return 26 }
-    when word == "Runtime" { return 27 }
 
     // Control de flujo
     when word == "when" { return 30 }
-    when word == "match" { return 31 }
     when word == "for" { return 32 }
     when word == "in" { return 33 }
     when word == "break" { return 34 }
@@ -60,20 +51,14 @@ pub func tok_id_from_word(word: String) -> I64 {
     return 44
 }
 
-pub func tok_is_legacy_alias(word: String) -> Bool =>
-    word == "entity" || word == "law" || word == "flow"
+pub func tok_is_legacy_alias(word: String) -> Bool => false
 
-pub func tok_canonical_name(id: I64) -> String {
-    when id == 20 { return "state" }
-    when id == 22 { return "rule" }
-    when id == 23 { return "action" }
-    return ""
-}
+pub func tok_canonical_name(id: I64) -> String => ""
 
 pub func tok_pack(id: I64, literal: String) -> String => "" + id + ":" + literal
 
 pub func tok_id_str(tok: String) -> String {
-    mut res = ""
+    let res = ""
     for ch in tok {
         when ch == ":" { return res }
         res = res + ch
@@ -82,8 +67,8 @@ pub func tok_id_str(tok: String) -> String {
 }
 
 pub func tok_val(tok: String) -> String {
-    mut res = ""
-    mut after_colon = false
+    let res = ""
+    let after_colon = false
     for ch in tok {
         when {
             after_colon -> { res = res + ch }

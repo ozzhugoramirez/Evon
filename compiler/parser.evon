@@ -1,5 +1,6 @@
 module parser
 
+use fs
 use compiler.token
 use compiler.codegen_llvm
 
@@ -3348,9 +3349,9 @@ pub func parse_compile_tokens_to_file(tokens: List, out_path: String) {
     ps_enum_vals = ""
 
     system("mkdir -p .evon/cache")
-    ps_fp_globals = fopen(".evon/cache/ir_g.ll", "w")
-    ps_fp_funcs = fopen(".evon/cache/ir_f.ll", "w")
-    ps_fp_body = fopen(".evon/cache/ir_b.ll", "w")
+    ps_fp_globals = fopen(".evon/cache/ir_g.ll", "wb")
+    ps_fp_funcs = fopen(".evon/cache/ir_f.ll", "wb")
+    ps_fp_body = fopen(".evon/cache/ir_b.ll", "wb")
 
     when {
         ps_no_std -> {
@@ -3417,5 +3418,5 @@ pub func parse_compile_tokens_to_file(tokens: List, out_path: String) {
     fclose(ps_fp_globals)
     fclose(ps_fp_funcs)
     fclose(ps_fp_body)
-    system("cat .evon/cache/ir_g.ll .evon/cache/ir_f.ll .evon/cache/ir_b.ll > " + out_path + " && rm -f .evon/cache/ir_g.ll .evon/cache/ir_f.ll .evon/cache/ir_b.ll")
+    fs.fs_concat3(".evon/cache/ir_g.ll", ".evon/cache/ir_f.ll", ".evon/cache/ir_b.ll", out_path)
 }

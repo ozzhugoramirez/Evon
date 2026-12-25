@@ -474,7 +474,7 @@ pub func std_lock() -> I32 {
 
     system("cd " + std_dir + " && find . -type f -name '*.evon' | sed 's|^\\./||' | sort > " + tmp_list)
     let raw_list = fs.read(tmp_list, 65536)
-    system("rm -f " + tmp_list)
+    fs.fs_delete(tmp_list)
 
     let out = "// std.lock — Manifiesto de integridad oficial (generado por evon_self)\n"
     let line = ""
@@ -541,7 +541,7 @@ pub func evon_upgrade(current_ver: String) -> I32 {
     }
 
     let remote_ver = str_trim_nl(fs.read(tmp_ver, 64))
-    system("rm -f " + tmp_ver)
+    fs.fs_delete(tmp_ver)
 
     when remote_ver == "" || remote_ver == current_ver {
         print(cli.green("up to date") + " (" + current_ver + ")")
@@ -796,7 +796,7 @@ func compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 
             }
         }
         _ -> {
-            link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
+            link_cmd = linker + " -O3 -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
             when bg_target_triple != "" {
                 link_cmd = linker + " --target=" + bg_target_triple + " -O3 -Wno-override-module " + ir_path + extra_link + " -o " + bin_path
             }
@@ -806,7 +806,7 @@ func compile_internal(entrada, ir_path, bin_path: String, keep_ir: Bool) -> I32 
 
     let rc = system(link_cmd)
     when !keep_ir {
-        system("rm -f " + ir_path)
+        fs.fs_delete(ir_path)
     }
 
     when {
@@ -876,10 +876,10 @@ pub func run_cached(entrada: String) -> I32 {
     let extra_link = prepare_native_inputs()
     let linker = "clang"
     when bg_use_cxx_linker { linker = "clang++" }
-    let link_cmd = linker + " -O3 -mcpu=native -Wno-override-module " + cache_ir + extra_link + " -o " + cache_bin
+    let link_cmd = linker + " -O3 -Wno-override-module " + cache_ir + extra_link + " -o " + cache_bin
     when ldflags != "" { link_cmd = link_cmd + " " + ldflags }
     let rc = system(link_cmd)
-    system("rm -f " + cache_ir)
+    fs.fs_delete(cache_ir)
 
     when {
         rc == 0 -> {

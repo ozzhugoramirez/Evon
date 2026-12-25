@@ -1,0 +1,117 @@
+module cli
+
+use Studio
+
+// =========================================================
+// UTILIDADES INTERNAS
+// =========================================================
+
+func starts_with(s, prefix: String) -> Bool {
+    let n = s.len()
+    let m = prefix.len()
+    when m == 0 || m > n { return false }
+    for i in 0..m {
+        when s[i] != prefix[i] { return false }
+    }
+    return true
+}
+
+func slice_from(s: String, idx: I64) -> String {
+    let n = s.len()
+    when idx >= n { return "" }
+    let out = ""
+    for i in idx..n {
+        out = out + s[i]
+    }
+    return out
+}
+
+// =========================================================
+// ARGUMENTOS Y FLAGS (argc / argv)
+// =========================================================
+
+pub func count() -> I64 {
+    let total = argc()
+    when total <= 1 { return 0 }
+    return total - 1
+}
+
+pub func arg(idx: I64) -> String {
+    let pos = idx + 1
+    when idx < 0 || pos >= argc() { return "" }
+    return argv(pos)
+}
+
+pub func has(flag: String) -> Bool {
+    let n = argc()
+    for i in 1..n {
+        when argv(i) == flag { return true }
+    }
+    return false
+}
+
+// Soporta tanto "--port 8080" como "--port=8080"
+pub func opt(flag, fallback: String) -> String {
+    let n = argc()
+    let eq_prefix = flag + "="
+    for i in 1..n {
+        let cur = argv(i)
+        when cur == flag && i + 1 < n {
+            return argv(i + 1)
+        }
+        when starts_with(cur, eq_prefix) {
+            return slice_from(cur, eq_prefix.len())
+        }
+    }
+    return fallback
+}
+
+// =========================================================
+// COLORES ANSI Y ESTILOS
+// =========================================================
+
+pub func red(s: String) -> String    => "\e[31m" + s + "\e[0m"
+pub func green(s: String) -> String  => "\e[32m" + s + "\e[0m"
+pub func yellow(s: String) -> String => "\e[33m" + s + "\e[0m"
+pub func cyan(s: String) -> String   => "\e[36m" + s + "\e[0m"
+pub func bold(s: String) -> String   => "\e[1m" + s + "\e[0m"
+pub func dim(s: String) -> String    => "\e[2m" + s + "\e[0m"
+
+// =========================================================
+// FORMATO Y SALIDA DE TERMINAL
+// =========================================================
+
+pub func line(ch: String, width: I64) -> String {
+    let out = ""
+    for i in 0..width {
+        out = out + ch
+    }
+    return out
+}
+
+pub func title(text: String) {
+    let bar = cyan(line("=", text.len() + 6))
+    print(bar)
+    print(bold("   " + text))
+    print(bar)
+}
+
+pub func ok(msg: String) {
+    print(green("[OK]   ") + msg)
+}
+
+pub func info(msg: String) {
+    print(cyan("[INFO] ") + msg)
+}
+
+pub func warn(msg: String) {
+    print(yellow("[WARN] ") + msg)
+}
+
+pub func err(msg: String) {
+    print(red("[ERR]  ") + msg)
+}
+
+pub func kv(key, val: String) {
+    print("  " + bold(key) + ": " + val)
+}

@@ -7,6 +7,7 @@ use Studio
 
 extern func system(cmd: String) -> I32
 extern func access(path: String, mode: I64) -> I32
+extern func fputs(text, file: String) -> I32
 
 let lk_project_name: String = "evon_project"
 let lk_old_records: String = ""
@@ -47,22 +48,33 @@ func lock_to_hex8(val: I64) -> String {
     return res
 }
 
-pub func lock_hash(text: String) -> String {
-    let h1 = 5381
-    let h2 = 216613626
+func lock_hash_step1(h: I64, text: String) -> I64 {
+    let h1 = h
     const mod1 = 1000000007
-    const mod2 = 1000000009
-
     for ch in text {
         let c = lock_char_code(ch)
         h1 = (h1 * 31) + c
         h1 = h1 - ((h1 / mod1) * mod1)
         when h1 < 0 { h1 = h1 + mod1 }
+    }
+    return h1
+}
 
+func lock_hash_step2(h: I64, text: String) -> I64 {
+    let h2 = h
+    const mod2 = 1000000009
+    for ch in text {
+        let c = lock_char_code(ch)
         h2 = (h2 * 131) + c + 7
         h2 = h2 - ((h2 / mod2) * mod2)
         when h2 < 0 { h2 = h2 + mod2 }
     }
+    return h2
+}
+
+pub func lock_hash(text: String) -> String {
+    let h1 = lock_hash_step1(5381, text)
+    let h2 = lock_hash_step2(216613626, text)
     return "evon:" + lock_to_hex8(h1) + lock_to_hex8(h2)
 }
 
@@ -299,7 +311,10 @@ func index_block_members(file_path, parent_kind, parent_sym: String, toks: List,
                 when tv == "const" { m_kind = "const" }
                 when parent_kind == "struct" { m_kind = "field" }
 
-                let sig_str = m_kind + "|" + parent_kind + ":" + parent_sym + "|slot:" + slot + "|" + tv + "|"
+                let prefix = m_kind + "|" + parent_kind + ":" + parent_sym + "|slot:" + slot + "|" + tv + "|"
+                let bh1 = lock_hash_step1(5381, prefix)
+                let bh2 = lock_hash_step2(216613626, prefix)
+
                 let end_m = k + 2
                 for j in (k + 2)..body_end {
                     when is_member_boundary(toks[j]) { break }
@@ -309,13 +324,15 @@ func index_block_members(file_path, parent_kind, parent_sym: String, toks: List,
                             when j > k + 2 { break }
                         }
                     }
-                    sig_str = sig_str + toks[j] + " "
+                    bh1 = lock_hash_step1(bh1, toks[j])
+                    bh1 = lock_hash_step1(bh1, " ")
+                    bh2 = lock_hash_step2(bh2, toks[j])
+                    bh2 = lock_hash_step2(bh2, " ")
                     end_m = j + 1
                 }
 
-                let full_str = m_name + "|" + sig_str
-                let h = lock_hash(full_str)
-                let bh = lock_hash(sig_str)
+                let bh = "evon:" + lock_to_hex8(bh1) + lock_to_hex8(bh2)
+                let h = lock_hash(m_name + "|" + bh)
                 lk_new_nodes = lk_new_nodes + m_kind + "|" + m_name + "|" + file_path + "|false|" + h + "|" + bh + "\n"
                 slot = slot + 1
                 k = end_m
@@ -328,8 +345,8 @@ func index_block_members(file_path, parent_kind, parent_sym: String, toks: List,
                 let f_name = tv
                 let f_ty = token.tok_val(toks[k + 2])
                 let sig_str = "field|struct:" + parent_sym + "|slot:" + slot + "|:" + f_ty
-                let h = lock_hash(f_name + "|" + sig_str)
                 let bh = lock_hash(sig_str)
+                let h = lock_hash(f_name + "|" + bh)
                 lk_new_nodes = lk_new_nodes + "field|" + f_name + "|" + file_path + "|false|" + h + "|" + bh + "\n"
                 slot = slot + 1
                 k = k + 3
@@ -451,13 +468,16 @@ pub func lock_index_source(file_path, src: String, toks: List) {
                         }
                     }
 
-                    let body_str = v + "|"
+                    let bh1 = lock_hash_step1(5381, v + "|")
+                    let bh2 = lock_hash_step2(216613626, v + "|")
                     for k in (i + 2)..end_idx {
-                        body_str = body_str + toks[k] + " "
+                        bh1 = lock_hash_step1(bh1, toks[k])
+                        bh1 = lock_hash_step1(bh1, " ")
+                        bh2 = lock_hash_step2(bh2, toks[k])
+                        bh2 = lock_hash_step2(bh2, " ")
                     }
-                    let full_str = sym + "|" + body_str
-                    let h = lock_hash(full_str)
-                    let bh = lock_hash(body_str)
+                    let bh = "evon:" + lock_to_hex8(bh1) + lock_to_hex8(bh2)
+                    let h = lock_hash(sym + "|" + bh)
 
                     lk_new_nodes = lk_new_nodes + v + "|" + sym + "|" + file_path + "|" + is_pub + "|" + h + "|" + bh + "\n"
 
@@ -527,8 +547,10 @@ func find_unique_unmatched_old(old_lines: List, code, file: String) -> String {
 }
 
 pub func lock_commit(lock_path: String) -> I64 {
-    let out = "// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n"
-    out = out + "project \"" + lk_project_name + "\"\n\n"
+    system("mkdir -p .evon")
+    let fp = fopen(lock_path, "wb")
+    fputs("// nodes.lock — Indice estructural del proyecto (generado por evon_self)\n", fp)
+    fputs("project \"" + lk_project_name + "\"\n\n", fp)
 
     let old_lines: List = []
     let oline = ""
@@ -552,9 +574,9 @@ pub func lock_commit(lock_path: String) -> I64 {
                 when fline != "" {
                     let fpath = lock_field(fline, 0)
                     let fhash = lock_field(fline, 1)
-                    out = out + "file \"" + fpath + "\" {\n"
-                    out = out + "    hash: \"" + fhash + "\"\n"
-                    out = out + "}\n\n"
+                    fputs("file \"" + fpath + "\" {\n", fp)
+                    fputs("    hash: \"" + fhash + "\"\n", fp)
+                    fputs("}\n\n", fp)
                     total_files = total_files + 1
                     fline = ""
                 }
@@ -572,10 +594,10 @@ pub func lock_commit(lock_path: String) -> I64 {
                     let pname = lock_field(pline, 0)
                     let phash = lock_field(pline, 1)
                     let pallow = lock_field(pline, 2)
-                    out = out + "pkg \"" + pname + "\" {\n"
-                    out = out + "    hash: \"" + phash + "\"\n"
-                    out = out + "    allow: \"" + pallow + "\"\n"
-                    out = out + "}\n\n"
+                    fputs("pkg \"" + pname + "\" {\n", fp)
+                    fputs("    hash: \"" + phash + "\"\n", fp)
+                    fputs("    allow: \"" + pallow + "\"\n", fp)
+                    fputs("}\n\n", fp)
                     total_pkgs = total_pkgs + 1
                     pline = ""
                 }
@@ -657,24 +679,23 @@ pub func lock_commit(lock_path: String) -> I64 {
             lk_active_renames = lk_active_renames + "|" + alias_from + ":" + sym + "|"
         }
 
-        out = out + "node \"" + uuid + "\" {\n"
-        out = out + "    kind: " + lock_kind_hex(code) + "\n"
-        out = out + "    code: \"" + code + "\"\n"
-        out = out + "    sym: \"" + sym + "\"\n"
+        fputs("node \"" + uuid + "\" {\n", fp)
+        fputs("    kind: " + lock_kind_hex(code) + "\n", fp)
+        fputs("    code: \"" + code + "\"\n", fp)
+        fputs("    sym: \"" + sym + "\"\n", fp)
         when alias_from != "" {
-            out = out + "    alias_from: \"" + alias_from + "\"\n"
+            fputs("    alias_from: \"" + alias_from + "\"\n", fp)
         }
-        out = out + "    file: \"" + file + "\"\n"
-        out = out + "    pub: " + is_pub + "\n"
-        out = out + "    hash: \"" + h + "\"\n"
-        out = out + "    body_hash: \"" + bh + "\"\n"
-        out = out + "}\n\n"
+        fputs("    file: \"" + file + "\"\n", fp)
+        fputs("    pub: " + is_pub + "\n", fp)
+        fputs("    hash: \"" + h + "\"\n", fp)
+        fputs("    body_hash: \"" + bh + "\"\n", fp)
+        fputs("}\n\n", fp)
 
         total_nodes = total_nodes + 1
     }
 
-    system("mkdir -p .evon")
-    fs.write(lock_path, out)
+    fclose(fp)
     return total_nodes
 }
 

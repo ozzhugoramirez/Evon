@@ -33,3 +33,38 @@ pub func fs_append(path, content: String) -> Bool {
     fclose(f)
     return true
 }
+
+pub func fs_concat3(p1, p2, p3, out_path: String) -> Bool {
+    let out = fopen(out_path, "wb")
+    let buf = calloc(65536, 1)
+
+    let f1 = fopen(p1, "rb")
+    for {
+        let n = fread(buf, 1, 65536, f1)
+        when n <= 0 { break }
+        fwrite(buf, 1, n, out)
+    }
+    fclose(f1)
+
+    let f2 = fopen(p2, "rb")
+    for {
+        let n = fread(buf, 1, 65536, f2)
+        when n <= 0 { break }
+        fwrite(buf, 1, n, out)
+    }
+    fclose(f2)
+
+    let f3 = fopen(p3, "rb")
+    for {
+        let n = fread(buf, 1, 65536, f3)
+        when n <= 0 { break }
+        fwrite(buf, 1, n, out)
+    }
+    fclose(f3)
+
+    fclose(out)
+    remove(p1)
+    remove(p2)
+    remove(p3)
+    return true
+}

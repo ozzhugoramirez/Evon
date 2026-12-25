@@ -1,0 +1,12 @@
+FROM debian:trixie-slim
+
+RUN apt-get update && apt-get install -y \
+    clang \
+    llvm \
+    make \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /evon
+CMD ["/bin/bash"]
